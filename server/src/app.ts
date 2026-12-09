@@ -3,7 +3,10 @@ import express from 'express';
 import { config } from './config.js';
 import { AppError, errorHandler, notFound } from './errors.js';
 import { healthRouter } from './routes/health.js';
+import { environmentsRouter } from './routes/environments.js';
+import { guidanceRouter } from './routes/guidance.js';
 import { imagesRouter } from './routes/images.js';
+import { landmarksRouter } from './routes/landmarks.js';
 import { routesRouter } from './routes/routes.js';
 import { visionRouter } from './routes/vision.js';
 
@@ -31,6 +34,9 @@ export function createApp(): express.Express {
 
   app.use('/api/v1/images', imagesRouter);
   app.use('/api/v1/routes', routesRouter);
+  app.use('/api/v1/routes/:routeId/landmarks', landmarksRouter);
+  app.use('/api/v1/routes/:routeId/guidance', guidanceRouter);
+  app.use('/api/v1/environments', environmentsRouter);
   app.use('/api/v1/vision', visionRouter);
 
   app.use(notFound);

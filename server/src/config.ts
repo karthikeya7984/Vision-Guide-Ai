@@ -40,6 +40,24 @@ export const config = {
     model: readText(process.env.VLM_MODEL),
     baseUrl: readText(process.env.VLM_BASE_URL),
   },
+  search: {
+    apiKey: readText(process.env.GOOGLE_SEARCH_API_KEY),
+    engineId: readText(process.env.GOOGLE_SEARCH_CX),
+  },
+  localVision: {
+    enabled: (readText(process.env.LOCAL_VISION) ?? 'on').toLowerCase() !== 'off',
+    minScore: Math.min(
+      1,
+      Math.max(0.05, readNumber(process.env.LOCAL_VISION_MIN_SCORE, 0.4)),
+    ),
+    horizontalFovDeg: Math.min(
+      120,
+      Math.max(30, readNumber(process.env.LOCAL_VISION_FOV_DEG, 62)),
+    ),
+    base: readText(process.env.LOCAL_VISION_BASE) === 'lite_mobilenet_v2'
+      ? ('lite_mobilenet_v2' as const)
+      : ('mobilenet_v2' as const),
+  },
 };
 
 export type AppConfig = typeof config;

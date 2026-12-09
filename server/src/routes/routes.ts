@@ -12,6 +12,7 @@ type RouteRow = {
   name: string;
   notes: string | null;
   created_at: string;
+  environment_id?: string | null;
   point_count?: string;
 };
 
@@ -109,7 +110,7 @@ routesRouter.get(
   '/',
   asyncHandler(async (_request, response) => {
     const rows = await query<RouteRow>(
-      `SELECT r.id, r.name, r.notes, r.created_at,
+      `SELECT r.id, r.name, r.notes, r.created_at, r.environment_id,
               COUNT(p.id)::text AS point_count
        FROM routes r
        LEFT JOIN route_points p ON p.route_id = r.id
@@ -123,6 +124,7 @@ routesRouter.get(
         name: row.name,
         notes: row.notes,
         createdAt: row.created_at,
+        environmentId: row.environment_id ?? null,
         pointCount: Number(row.point_count ?? 0),
       })),
     });
@@ -142,12 +144,28 @@ routesRouter.post(
       throw new AppError(400, 'BAD_NOTES', 'Keep the notes to 500 characters or fewer.');
     }
 
+    const rawEnvironmentId = request.body?.environmentId;
+    let environmentId: string | null = null;
+    if (rawEnvironmentId !== undefined && rawEnvironmentId !== null && rawEnvironmentId !== '') {
+      if (!isUuid(rawEnvironmentId)) {
+        throw new AppError(400, 'BAD_ID', 'The place id is not a valid id.');
+      }
+      const environment = await query<{ id: string }>(
+        `SELECT id FROM environments WHERE id = $1`,
+        [rawEnvironmentId],
+      );
+      if (!environment[0]) {
+        throw new AppError(404, 'ENVIRONMENT_NOT_FOUND', 'There is no place with this id.');
+      }
+      environmentId = rawEnvironmentId;
+    }
+
     const id = randomUUID();
     const rows = await query<RouteRow>(
-      `INSERT INTO routes (id, name, notes)
-       VALUES ($1, $2, $3)
-       RETURNING id, name, notes, created_at`,
-      [id, name, notes],
+      `INSERT INTO routes (id, name, notes, environment_id)
+       VALUES ($1, $2, $3, $4)
+       RETURNING id, name, notes, created_at, environment_id`,
+      [id, name, notes, environmentId],
     );
 
     const row = rows[0];
@@ -156,6 +174,7 @@ routesRouter.post(
       name: row.name,
       notes: row.notes,
       createdAt: row.created_at,
+      environmentId: row.environment_id ?? null,
       pointCount: 0,
     });
   }),
@@ -166,7 +185,7 @@ routesRouter.get(
   asyncHandler(async (request, response) => {
     const routeId = readRouteId(request.params.id);
     const routeRows = await query<RouteRow>(
-      `SELECT id, name, notes, created_at FROM routes WHERE id = $1`,
+      `SELECT id, name, notes, created_at, environment_id FROM routes WHERE id = $1`,
       [routeId],
     );
     const route = routeRows[0];
@@ -180,11 +199,26 @@ routesRouter.get(
       [route.id],
     );
 
+    const landmarks = await query<{
+      id: string;
+      seq: number;
+      name: string;
+      note: string | null;
+      image_key: string | null;
+      latitude: number | null;
+      longitude: number | null;
+    }>(
+      `SELECT id, seq, name, note, image_key, latitude, longitude
+       FROM landmarks WHERE route_id = $1 ORDER BY seq`,
+      [route.id],
+    );
+
     response.json({
       id: route.id,
       name: route.name,
       notes: route.notes,
       createdAt: route.created_at,
+      environmentId: route.environment_id ?? null,
       pointCount: points.length,
       distanceMeters: totalDistance(points),
       points: points.map((point) => ({
@@ -193,6 +227,15 @@ routesRouter.get(
         longitude: point.longitude,
         heading: point.heading,
         recordedAt: point.recorded_at,
+      })),
+      landmarks: landmarks.map((landmark) => ({
+        id: landmark.id,
+        seq: landmark.seq,
+        name: landmark.name,
+        note: landmark.note,
+        imageKey: landmark.image_key,
+        latitude: landmark.latitude,
+        longitude: landmark.longitude,
       })),
     });
   }),

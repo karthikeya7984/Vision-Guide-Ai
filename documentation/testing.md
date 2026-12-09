@@ -1,5 +1,35 @@
 # Testing
 
+## Local model check
+
+`npm run check:model` loads COCO-SSD and runs it on a sample picture with people
+and a bus. It needs no database and no Docker.
+
+```bash
+cd server
+npm run check:model
+```
+
+A good result prints the model state `ready`, the time taken, and lines such as
+`person 92% at x=54 y=61`.
+
+Result on the development computer: model `ready`, 4 objects found in the
+sample picture:
+
+```
+person at 11 O'clock, close. (99%, front-left)
+bus at 12 O'clock, close. (93%, straight ahead)
+person at 12 O'clock, close. (62%, straight ahead)
+person at 1 O'clock, close. (61%, front-right)
+```
+
+The run took 4.3 seconds on the CPU after the first load. The clock hours match
+the people and bus in the picture.
+
+Guidance maths was checked in a temporary script: 0.001 degree north is 111 m
+at bearing 0, east is bearing 90, and the turn signs are correct (right +90,
+left -90).
+
 ## End-to-end script
 
 `server/scripts/api-smoke.mjs` starts the API against a real PostgreSQL and
@@ -42,6 +72,10 @@ Docker services stay up after the script. Stop them with
   links were not run.
 * **No scene provider.** No key was available. `/vision/describe` was not
   called. Its error path for a missing provider is covered by the code only.
+* **No Google search key.** The search service and its result check were not
+  called against the real API.
+* **No guidance over HTTP.** `/routes/:id/guidance` needs a database. Only its
+  maths helpers were run.
 * **No browser test.** The pages were not opened. Camera, speech and location
   were not tried.
 * **No phone test.**

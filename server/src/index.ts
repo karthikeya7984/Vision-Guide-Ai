@@ -1,6 +1,7 @@
 import { createApp } from './app.js';
 import { config } from './config.js';
 import { initSchema, pool } from './db.js';
+import { startLocalVision } from './services/local-vision.js';
 
 async function start(): Promise<void> {
   try {
@@ -12,6 +13,9 @@ async function start(): Promise<void> {
     process.exitCode = 1;
     return;
   }
+
+  // Load the local model in the background, so the API answers at once.
+  void startLocalVision();
 
   const app = createApp();
   const server = app.listen(config.port, '127.0.0.1', () => {

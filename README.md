@@ -19,15 +19,30 @@ recorded routes on a server.
 | Backend | Express.js on Node.js, TypeScript |
 | Data | PostgreSQL |
 | Images | S3-compatible object storage (AWS S3, MinIO, Cloudflare R2) |
+| Local AI model | COCO-SSD object detection (TensorFlow.js), loads at server start |
 | Voice | Browser speech API (speech synthesis), on the device |
 
 TypeScript is used for both apps. It compiles to JavaScript, so no separate
 JavaScript files are needed.
 
+## Three brains
+
+| Brain | Question it answers | In this project |
+| --- | --- | --- |
+| 1. Directional object intelligence | Where is the object? | `POST /vision/detect`: local COCO-SSD model, clock hour relative to your forward direction, proximity band, spoken phrase, nearest first |
+| 2. Intelligent route memory | Where am I, and where do I go? | Places, routes with points and landmarks, and `GET /routes/:id/guidance` for return guidance |
+| 3. Scene understanding | What am I looking at? | `POST /vision/describe`: scene summary, Google search of public information, checked sources, spoken answer |
+
+The brains are separate. If Brain 3 (cloud AI or search) is off, Brain 1 still
+works. Brain 2 needs a database and browser location.
+
 ## Features
 
 * **Live assist.** Show the camera feed, take a picture, hear a short scene
   description. You can also choose a photo from the device.
+* **Object detection.** The server loads a local COCO-SSD model at start and
+  finds 80 object classes in a picture. It needs no cloud provider, so it works
+  while the scene provider is off. Results are spoken by the page.
 * **Saved routes.** Record a path with the browser location, save the points to
   PostgreSQL, list them, view the start point and the estimated length, and
   delete them.
@@ -122,6 +137,55 @@ off" message.
 
 Never commit a key. `server/.env` is in `.gitignore`.
 
+## Clock directions
+
+Brain 1 gives each object a clock hour. 12 O'clock is your forward direction.
+
+* The hour comes from the object's place in the picture, the camera view width
+  (`LOCAL_VISION_FOV_DEG`, default 62) and a calibration angle.
+* Set the calibration angle on the Live assist page when the phone is turned
+  from your body. The value is kept in the browser.
+* Distance is a band from the object's size in the picture: very close, close,
+  medium or far. It is not a metre measurement.
+
+## Web search for Brain 3
+
+Scene description can add public information from Google Programmable Search.
+Set these in `server/.env`:
+
+```dotenv
+GOOGLE_SEARCH_API_KEY=your-key
+GOOGLE_SEARCH_CX=your-search-engine-id
+```
+
+When they are empty, the app says that web information is off. It never invents
+history or names. Results are kept only when a result shares a word with the
+search phrase, and the AI must say when the results do not confirm a place.
+
+## Local AI model
+
+The server loads the COCO-SSD object detection model when it starts. The model
+files come from the TensorFlow.js model host on the first start. After that the
+model stays in memory until the server stops.
+
+* `LOCAL_VISION=on` (default) turns it on. `off` turns it off.
+* `LOCAL_VISION_MIN_SCORE` is the lowest score to report (default `0.4`).
+* `LOCAL_VISION_BASE` is `mobilenet_v2` (default) or `lite_mobilenet_v2` (faster,
+  less accurate).
+* `GET /api/v1/health` shows `localDetection` as `loading`, `ready`, `failed` or
+  `off`.
+* `POST /api/v1/vision/detect` returns the objects it finds.
+
+Check the model without a database:
+
+```bash
+cd server
+npm run check:model
+```
+
+This loads the model and runs it on a sample picture with people and a bus.
+Set `SAMPLE_IMAGE` to use your own file, or `SAMPLE_IMAGE_URL` for a link.
+
 ## Documentation
 
 * [Architecture](documentation/architecture.md) - layers, request flow, data
@@ -133,6 +197,12 @@ Never commit a key. `server/.env` is in `.gitignore`.
 ## Status
 
 * Server: `npm run typecheck` and `npm run build` pass.
+* Local model: `npm run check:model` loads COCO-SSD, finds objects in a sample
+  picture and prints clock directions.
+* Guidance math: checked in a temporary script (distance 111 m and bearing 0
+  degrees for 0.001 degree north; 90 for east; turn left/right signs correct).
+* Not checked: the search call (no Google key) and the guidance endpoint over
+  HTTP (no database).
 * Server start without a database gives the clear message "Cannot reach the
   database" and exit code 1.
 * Web: `npm run typecheck` passes. `vite build` could not run on the development

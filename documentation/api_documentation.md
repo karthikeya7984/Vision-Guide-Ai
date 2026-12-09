@@ -26,11 +26,57 @@ No key needed.
   "database": "up",
   "imageStorage": "configured",
   "sceneDescription": "openai",
+  "localDetection": "ready",
+  "localDetectionError": null,
+  "webSearch": "configured",
   "time": "2026-12-09T10:00:00.000Z"
 }
 ```
 
 Status is 200 when the database answers, 503 when it does not.
+
+## POST /vision/detect
+
+Find objects with the local model. Needs no cloud provider and no API key of
+its own.
+
+* Body: `image` (JPEG or PNG file), field name `image`.
+
+```json
+{
+  "model": "coco-ssd",
+  "headingOffsetDeg": 0,
+  "detections": [
+    {
+      "label": "person",
+      "score": 0.92,
+      "box": { "x": 54, "y": 61, "width": 180, "height": 340 },
+      "clock": 11,
+      "direction": "front-left",
+      "proximity": "very_close",
+      "phrase": "person at 11 O'clock, very close."
+    }
+  ]
+}
+```
+
+`box` is in pixels of the picture: left, top, width and height. `clock` is the
+hour relative to your forward direction (12 is straight ahead). `proximity` is
+`very_close`, `close`, `medium` or `far`, judged from the object's height in the
+picture. The list is empty when nothing reaches the minimum score, and it is
+sorted nearest first.
+
+Optional form field `headingOffsetDeg` (number, -180 to 180) turns the clock
+when the phone is not held straight in front of the body. A bad value gives 400
+`BAD_OFFSET`.
+
+| Status | Code | Meaning |
+| --- | --- | --- |
+| 400 | `IMAGE_REQUIRED` | No image in the request |
+| 413 | `IMAGE_TOO_LARGE` | More than 25 megapixels |
+| 415 | `UNSUPPORTED_MEDIA` | Not a JPEG or PNG picture |
+| 503 | `LOCAL_MODEL_UNAVAILABLE` | The model is loading or failed |
+| 503 | `LOCAL_VISION_OFF` | `LOCAL_VISION=off` on the server |
 
 ## POST /vision/describe
 
@@ -47,7 +93,20 @@ Ask for a scene description.
 }
 ```
 
-`imageId` and `url` come only when image storage is on.
+The answer also carries Brain 3 fields when web search is configured:
+
+```json
+{
+  "description": "A stone hall with a large statue in the centre.",
+  "context": "The search results suggest this may be a temple hall, but they do not confirm the name.",
+  "search": { "query": "stone temple hall statue", "results": [ { "title": "...", "link": "...", "source": "example.org", "snippet": "..." } ] },
+  "searchError": "optional message when the search call failed"
+}
+```
+
+`context` is null when no search ran. Send `search=false` in the form to skip
+web search for one picture. `imageId` and `url` come only when image storage is
+on.
 
 | Status | Code | Meaning |
 | --- | --- | --- |
@@ -135,6 +194,63 @@ Each point must be an object with a number `latitude` from -90 to 90, a number
 number from 0 to 360, or `null` when the direction is unknown. A bad point
 gives 400 `BAD_POINT`, and the message names the point number. An id that is not
 a valid id gives 400 `BAD_ID`.
+
+## GET /environments
+
+List saved places.
+
+```json
+{ "environments": [ { "id": "...", "name": "My home", "notes": null,
+  "createdAt": "2026-12-09T10:00:00.000Z", "routeCount": 3 } ] }
+```
+
+## POST /environments
+
+```json
+{ "name": "My home" }
+```
+
+Answers 201. A bad name gives 400 `BAD_NAME`.
+
+## DELETE /environments/:id
+
+Answers 204. A missing place gives 404 `ENVIRONMENT_NOT_FOUND`.
+
+## GET /routes/:id/landmarks
+
+List the landmarks of a route, in order.
+
+## POST /routes/:id/landmarks
+
+```json
+{ "name": "blue door", "note": "turn right here", "latitude": 12.9716, "longitude": 77.5946 }
+```
+
+`note`, `latitude` and `longitude` are optional. Send both numbers or neither.
+Answers 201 with the landmark.
+
+## GET /routes/:id/guidance
+
+Ask for one instruction to walk back along a saved route.
+
+Query: `lat` and `lng` (required), `heading` (optional compass degrees).
+
+```json
+{
+  "status": "go",
+  "instruction": "Turn right to face the path. Move 12 metres forward. The path then turns left.",
+  "distanceToNextMeters": 12,
+  "bearingToNextDeg": 84,
+  "nextBearingDeg": 120,
+  "turn": "left",
+  "remainingMeters": 40,
+  "note": "This uses saved points and the browser position. Indoor position can drift."
+}
+```
+
+`status` is `go`, `arrived` (within 8 m of the last point) or `off_route` (more
+than 30 m from the nearest saved point). A route with fewer than two points
+gives 400 `ROUTE_TOO_SHORT`. Bad coordinates give 400 `BAD_POSITION`.
 
 ## DELETE /routes/:id
 

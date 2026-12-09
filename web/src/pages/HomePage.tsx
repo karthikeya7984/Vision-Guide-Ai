@@ -99,6 +99,24 @@ export function HomePage() {
               Scene description:{' '}
               <span className="badge text-bg-secondary">{health.sceneDescription}</span>
             </li>
+            <li className="col">
+              Web search:{' '}
+              <span className="badge text-bg-secondary">{health.webSearch}</span>
+            </li>
+            <li className="col">
+              Local detection:{' '}
+              <span
+                className={`badge ${
+                  health.localDetection === 'ready'
+                    ? 'text-bg-success'
+                    : health.localDetection === 'failed'
+                      ? 'text-bg-danger'
+                      : 'text-bg-secondary'
+                }`}
+              >
+                {health.localDetection}
+              </span>
+            </li>
             <li className="col small text-secondary">Checked {new Date(health.time).toLocaleString()}</li>
           </ul>
         )}

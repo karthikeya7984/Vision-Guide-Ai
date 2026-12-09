@@ -16,6 +16,30 @@ CREATE TABLE IF NOT EXISTS routes (
   created_at timestamptz NOT NULL DEFAULT now()
 );
 
+CREATE TABLE IF NOT EXISTS environments (
+  id uuid PRIMARY KEY,
+  name text NOT NULL,
+  notes text,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+
+ALTER TABLE routes ADD COLUMN IF NOT EXISTS environment_id uuid
+  REFERENCES environments(id) ON DELETE SET NULL;
+
+CREATE TABLE IF NOT EXISTS landmarks (
+  id uuid PRIMARY KEY,
+  route_id uuid NOT NULL REFERENCES routes(id) ON DELETE CASCADE,
+  seq integer NOT NULL,
+  name text NOT NULL,
+  note text,
+  image_key text,
+  latitude double precision,
+  longitude double precision,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS landmarks_route_idx ON landmarks (route_id, seq);
+
 CREATE TABLE IF NOT EXISTS route_points (
   id bigserial PRIMARY KEY,
   route_id uuid NOT NULL REFERENCES routes(id) ON DELETE CASCADE,

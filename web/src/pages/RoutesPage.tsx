@@ -1,28 +1,53 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, ApiError } from '../api';
-import type { RouteDetail, RouteSummary } from '../types';
+import type { Environment, Guidance, RouteDetail, RouteSummary } from '../types';
 
 type DraftPoint = { latitude: number; longitude: number; heading: number | null };
 
 export function RoutesPage() {
   const [routes, setRoutes] = useState<RouteSummary[]>([]);
+  const [environments, setEnvironments] = useState<Environment[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+
   const [name, setName] = useState('');
+  const [environmentId, setEnvironmentId] = useState('');
+  const [newEnvironment, setNewEnvironment] = useState('');
+
   const [recording, setRecording] = useState(false);
   const [pointCount, setPointCount] = useState(0);
   const [saving, setSaving] = useState(false);
+
   const [detail, setDetail] = useState<RouteDetail | null>(null);
   const [confirmId, setConfirmId] = useState<string | null>(null);
 
-  const watchIdRef = useRef<number | null>(null);
-  const pointsRef = useRef<DraftPoint[]>([]);
+  const [landmarkName, setLandmarkName] = useState('');
+  const [landmarkNote, setLandmarkNote] = useState('');
 
-  const loadRoutes = useCallback(async () => {
+  const [guidance, setGuidance] = useState<Guidance | null>(null);
+  const [guidingId, setGuidingId] = useState<string | null>(null);
+
+  const watchIdRef = useRef<number | null>(null);
+  const guideWatchRef = useRef<number | null>(null);
+  const pointsRef = useRef<DraftPoint[]>([]);
+  const headingRef = useRef<number | null>(null);
+  const lastInstructionRef = useRef('');
+
+  const speak = useCallback((text: string) => {
+    if (!('speechSynthesis' in window)) return;
+    window.speechSynthesis.cancel();
+    window.speechSynthesis.speak(new SpeechSynthesisUtterance(text));
+  }, []);
+
+  const refresh = useCallback(async () => {
     setLoading(true);
     try {
-      const result = await api.listRoutes();
-      setRoutes(result.routes);
+      const [routeList, placeList] = await Promise.all([
+        api.listRoutes(),
+        api.listEnvironments(),
+      ]);
+      setRoutes(routeList.routes);
+      setEnvironments(placeList.environments);
       setError(null);
     } catch (caught) {
       setError(caught instanceof ApiError ? caught.message : 'The routes did not load.');
@@ -32,11 +57,38 @@ export function RoutesPage() {
   }, []);
 
   useEffect(() => {
-    void loadRoutes();
+    void refresh();
     return () => {
       if (watchIdRef.current !== null) navigator.geolocation.clearWatch(watchIdRef.current);
+      if (guideWatchRef.current !== null) {
+        navigator.geolocation.clearWatch(guideWatchRef.current);
+      }
+      window.speechSynthesis?.cancel();
     };
-  }, [loadRoutes]);
+  }, [refresh]);
+
+  // Compass heading for the guidance calls. Not every browser gives it.
+  useEffect(() => {
+    const onOrientation = (event: Event) => {
+      const orientation = event as DeviceOrientationEvent & {
+        webkitCompassHeading?: number;
+      };
+      if (typeof orientation.webkitCompassHeading === 'number') {
+        headingRef.current = orientation.webkitCompassHeading;
+        return;
+      }
+      if (orientation.absolute && orientation.alpha !== null) {
+        headingRef.current = (360 - orientation.alpha) % 360;
+      }
+    };
+
+    window.addEventListener('deviceorientationabsolute', onOrientation);
+    window.addEventListener('deviceorientation', onOrientation);
+    return () => {
+      window.removeEventListener('deviceorientationabsolute', onOrientation);
+      window.removeEventListener('deviceorientation', onOrientation);
+    };
+  }, []);
 
   function startRecording() {
     setError(null);
@@ -88,14 +140,18 @@ export function RoutesPage() {
     setSaving(true);
 
     try {
-      const created = await api.createRoute(routeName, '');
+      const created = await api.createRoute(
+        routeName,
+        '',
+        environmentId || null,
+      );
       for (let start = 0; start < points.length; start += 100) {
         await api.addPoints(created.id, points.slice(start, start + 100));
       }
       setName('');
       pointsRef.current = [];
       setPointCount(0);
-      await loadRoutes();
+      await refresh();
     } catch (caught) {
       setError(caught instanceof ApiError ? caught.message : 'The route was not saved.');
     } finally {
@@ -103,15 +159,19 @@ export function RoutesPage() {
     }
   }
 
-  async function removeRoute(id: string) {
-    setError(null);
+  async function addPlace() {
+    const placeName = newEnvironment.trim();
+    if (!placeName) {
+      setError('Give the place a name first.');
+      return;
+    }
     try {
-      await api.deleteRoute(id);
-      if (detail?.id === id) setDetail(null);
-      setConfirmId(null);
-      await loadRoutes();
+      const place = await api.createEnvironment(placeName);
+      setNewEnvironment('');
+      setEnvironmentId(place.id);
+      await refresh();
     } catch (caught) {
-      setError(caught instanceof ApiError ? caught.message : 'The route was not deleted.');
+      setError(caught instanceof ApiError ? caught.message : 'The place was not saved.');
     }
   }
 
@@ -123,56 +183,205 @@ export function RoutesPage() {
     }
   }
 
+  async function removeRoute(id: string) {
+    setError(null);
+    try {
+      if (guidingId === id) stopGuidance();
+      await api.deleteRoute(id);
+      if (detail?.id === id) setDetail(null);
+      setConfirmId(null);
+      await refresh();
+    } catch (caught) {
+      setError(caught instanceof ApiError ? caught.message : 'The route was not deleted.');
+    }
+  }
+
+  async function addLandmark() {
+    if (!detail) return;
+    const landmark = landmarkName.trim();
+    if (!landmark) {
+      setError('Give the landmark a name.');
+      return;
+    }
+    if (landmark.length > 120) {
+      setError('Keep the landmark name to 120 characters or fewer.');
+      return;
+    }
+
+    let position: { latitude: number; longitude: number } | undefined;
+    try {
+      const current = await new Promise<GeolocationPosition>((resolve, reject) =>
+        navigator.geolocation.getCurrentPosition(resolve, reject, { timeout: 8000 }),
+      );
+      position = {
+        latitude: current.coords.latitude,
+        longitude: current.coords.longitude,
+      };
+    } catch {
+      position = undefined;
+    }
+
+    try {
+      await api.addLandmark(detail.id, {
+        name: landmark,
+        note: landmarkNote.trim(),
+        ...position,
+      });
+      setLandmarkName('');
+      setLandmarkNote('');
+      await openRoute(detail.id);
+    } catch (caught) {
+      setError(caught instanceof ApiError ? caught.message : 'The landmark was not saved.');
+    }
+  }
+
+  function stopGuidance() {
+    if (guideWatchRef.current !== null) {
+      navigator.geolocation.clearWatch(guideWatchRef.current);
+      guideWatchRef.current = null;
+    }
+    setGuidingId(null);
+    setGuidance(null);
+    lastInstructionRef.current = '';
+    window.speechSynthesis?.cancel();
+  }
+
+  function startGuidance(routeId: string) {
+    setError(null);
+    if (!navigator.geolocation) {
+      setError('This browser has no location support, so guidance cannot start.');
+      return;
+    }
+
+    stopGuidance();
+    setGuidingId(routeId);
+
+    guideWatchRef.current = navigator.geolocation.watchPosition(
+      (position) => {
+        void (async () => {
+          try {
+            const result = await api.guidance(
+              routeId,
+              position.coords.latitude,
+              position.coords.longitude,
+              headingRef.current,
+            );
+            setGuidance(result);
+            if (result.instruction !== lastInstructionRef.current) {
+              lastInstructionRef.current = result.instruction;
+              speak(result.instruction);
+            }
+            if (result.status === 'arrived') {
+              if (guideWatchRef.current !== null) {
+                navigator.geolocation.clearWatch(guideWatchRef.current);
+                guideWatchRef.current = null;
+              }
+              setGuidingId(null);
+            }
+          } catch (caught) {
+            setError(caught instanceof ApiError ? caught.message : 'Guidance stopped.');
+            stopGuidance();
+          }
+        })();
+      },
+      () => {
+        setError('Location is not available, so guidance stopped.');
+        stopGuidance();
+      },
+      { enableHighAccuracy: true, maximumAge: 2000, timeout: 15000 },
+    );
+  }
+
+  const placeName = (id: string | null) =>
+    environments.find((place) => place.id === id)?.name ?? null;
+
   return (
     <div>
-      <h1 className="h3">Saved routes</h1>
+      <h1 className="h3">Route memory</h1>
       <p className="text-secondary">
-        Record a path with your phone location, then keep it on the server. A
-        route stores latitude, longitude and heading points. Position from a
-        browser is approximate.
+        Save a walk as a place with a path and landmarks, then ask for return
+        guidance. Guidance uses saved points and the browser position. Indoor
+        position can drift, so stop and check when unsure.
       </p>
 
       <div className="vg-card p-3 mb-4">
-        <label className="form-label" htmlFor="route-name">
-          Route name
-        </label>
-        <div className="row g-2">
-          <div className="col-md-6">
+        <div className="row g-3">
+          <div className="col-md-4">
+            <label className="form-label" htmlFor="place-select">
+              Place
+            </label>
+            <select
+              id="place-select"
+              className="form-select"
+              value={environmentId}
+              onChange={(event) => setEnvironmentId(event.target.value)}
+            >
+              <option value="">No place</option>
+              {environments.map((place) => (
+                <option key={place.id} value={place.id}>
+                  {place.name}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="col-md-4">
+            <label className="form-label" htmlFor="new-place">
+              New place name
+            </label>
+            <div className="d-flex gap-2">
+              <input
+                id="new-place"
+                className="form-control"
+                value={newEnvironment}
+                maxLength={120}
+                onChange={(event) => setNewEnvironment(event.target.value)}
+                placeholder="For example: My home"
+              />
+              <button className="btn btn-outline-secondary" type="button" onClick={() => void addPlace()}>
+                Add
+              </button>
+            </div>
+          </div>
+          <div className="col-md-4">
+            <label className="form-label" htmlFor="route-name">
+              Route name
+            </label>
             <input
               id="route-name"
               className="form-control"
               value={name}
               maxLength={120}
               onChange={(event) => setName(event.target.value)}
-              placeholder="For example: front door to kitchen"
+              placeholder="For example: Entrance to kitchen"
             />
           </div>
-          <div className="col-md-6 d-flex gap-2">
-            {!recording ? (
-              <button className="btn btn-primary" type="button" onClick={startRecording}>
-                <i className="bi bi-record-circle me-1" aria-hidden="true" />
-                Start recording
-              </button>
-            ) : (
-              <button
-                className="btn btn-danger"
-                type="button"
-                onClick={() => void stopAndSave()}
-                disabled={saving}
-              >
-                {saving ? 'Saving...' : `Stop and save (${pointCount} points)`}
-              </button>
-            )}
-            <button className="btn btn-outline-secondary" type="button" onClick={() => void loadRoutes()}>
-              Refresh
-            </button>
-          </div>
         </div>
-        {recording && (
-          <p className="small text-secondary mt-2 mb-0" role="status">
-            Recording. Points saved so far: {pointCount}.
-          </p>
-        )}
+
+        <div className="d-flex flex-wrap gap-2 mt-3">
+          {!recording ? (
+            <button className="btn btn-primary" type="button" onClick={startRecording}>
+              <i className="bi bi-record-circle me-1" aria-hidden="true" />
+              Start recording
+            </button>
+          ) : (
+            <button
+              className="btn btn-danger"
+              type="button"
+              onClick={() => void stopAndSave()}
+              disabled={saving}
+            >
+              {saving ? 'Saving...' : `Stop and save (${pointCount} points)`}
+            </button>
+          )}
+          <button className="btn btn-outline-secondary" type="button" onClick={() => void refresh()}>
+            Refresh
+          </button>
+          {pointCount > 0 && !saving && (
+            <span className="align-self-center small text-secondary">
+              {pointCount} point(s) recorded
+            </span>
+          )}
+        </div>
       </div>
 
       {error && (
@@ -194,8 +403,8 @@ export function RoutesPage() {
             <thead>
               <tr>
                 <th scope="col">Name</th>
+                <th scope="col">Place</th>
                 <th scope="col">Points</th>
-                <th scope="col">Created</th>
                 <th scope="col">Actions</th>
               </tr>
             </thead>
@@ -203,10 +412,8 @@ export function RoutesPage() {
               {routes.map((route) => (
                 <tr key={route.id}>
                   <td>{route.name}</td>
+                  <td className="small text-secondary">{placeName(route.environmentId) ?? '-'}</td>
                   <td>{route.pointCount}</td>
-                  <td className="small text-secondary">
-                    {new Date(route.createdAt).toLocaleString()}
-                  </td>
                   <td>
                     {confirmId === route.id ? (
                       <div className="d-flex flex-wrap align-items-center gap-2">
@@ -254,14 +461,111 @@ export function RoutesPage() {
 
       {detail && (
         <div className="vg-card p-3 mt-4" aria-live="polite">
-          <h2 className="h5">{detail.name}</h2>
+          <div className="d-flex justify-content-between align-items-start gap-2">
+            <h2 className="h5 mb-1">{detail.name}</h2>
+            <button
+              className="btn btn-sm btn-outline-secondary"
+              type="button"
+              onClick={() => {
+                if (guidingId === detail.id) stopGuidance();
+                setDetail(null);
+              }}
+            >
+              Close
+            </button>
+          </div>
+
           <p className="text-secondary mb-2">
             {detail.pointCount} points, about {detail.distanceMeters} metres.
+            {detail.environmentId && placeName(detail.environmentId)
+              ? ` Place: ${placeName(detail.environmentId)}.`
+              : ''}
           </p>
-          <p className="small text-secondary mb-0">
-            Start: {detail.points[0]?.latitude.toFixed(5) ?? '-'},{' '}
-            {detail.points[0]?.longitude.toFixed(5) ?? '-'}
-          </p>
+
+          <div className="d-flex flex-wrap gap-2 mb-3">
+            {guidingId === detail.id ? (
+              <button className="btn btn-danger" type="button" onClick={stopGuidance}>
+                Stop guidance
+              </button>
+            ) : (
+              <button
+                className="btn btn-primary"
+                type="button"
+                onClick={() => startGuidance(detail.id)}
+                disabled={detail.points.length < 2}
+              >
+                <i className="bi bi-compass me-1" aria-hidden="true" />
+                Guide me back
+              </button>
+            )}
+            <span className="align-self-center small text-secondary">
+              Needs location access. Compass heading is used when the browser gives it.
+            </span>
+          </div>
+
+          {guidance && (
+            <div className={`alert ${guidance.status === 'off_route' ? 'alert-warning' : 'alert-info'}`}>
+              <p className="fw-semibold mb-1">{guidance.instruction}</p>
+              <p className="small mb-1">
+                {guidance.status === 'go' && guidance.distanceToNextMeters !== null
+                  ? `Next point: ${guidance.distanceToNextMeters} m. `
+                  : ''}
+                {guidance.remainingMeters !== null
+                  ? `About ${guidance.remainingMeters} m left. `
+                  : ''}
+                {guidance.turn ? `Turn: ${guidance.turn}.` : ''}
+              </p>
+              <p className="small mb-0">{guidance.note}</p>
+            </div>
+          )}
+
+          <h3 className="h6 text-uppercase text-secondary mt-3">Landmarks</h3>
+          {detail.landmarks.length === 0 ? (
+            <p className="small text-secondary">No landmarks yet.</p>
+          ) : (
+            <ul className="small ps-3">
+              {detail.landmarks.map((landmark) => (
+                <li key={landmark.id}>
+                  {landmark.name}
+                  {landmark.note ? `: ${landmark.note}` : ''}
+                </li>
+              ))}
+            </ul>
+          )}
+
+          <div className="row g-2 mt-2">
+            <div className="col-md-5">
+              <label className="form-label" htmlFor="landmark-name">
+                Landmark name
+              </label>
+              <input
+                id="landmark-name"
+                className="form-control"
+                value={landmarkName}
+                maxLength={120}
+                onChange={(event) => setLandmarkName(event.target.value)}
+                placeholder="For example: blue door"
+              />
+            </div>
+            <div className="col-md-5">
+              <label className="form-label" htmlFor="landmark-note">
+                Note (optional)
+              </label>
+              <input
+                id="landmark-note"
+                className="form-control"
+                value={landmarkNote}
+                maxLength={300}
+                onChange={(event) => setLandmarkNote(event.target.value)}
+                placeholder="For example: turn right here"
+              />
+            </div>
+            <div className="col-md-2 d-flex align-items-end">
+              <button className="btn btn-outline-primary w-100" type="button" onClick={() => void addLandmark()}>
+                Add
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>

@@ -1,7 +1,11 @@
 import type {
+  Environment,
+  Guidance,
   Health,
   ImageDetail,
   ImageRecord,
+  Landmark,
+  LocalDetection,
   RouteDetail,
   RouteSummary,
   SceneResult,
@@ -61,6 +65,17 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
 export const api = {
   health: () => request<Health>('/health'),
 
+  detectObjects: (file: Blob, headingOffsetDeg = 0) => {
+    const body = new FormData();
+    body.append('image', file, 'scene.jpg');
+    body.append('headingOffsetDeg', String(headingOffsetDeg));
+    return request<{
+      model: string;
+      headingOffsetDeg: number;
+      detections: LocalDetection[];
+    }>('/vision/detect', { method: 'POST', body });
+  },
+
   describeScene: (file: Blob, prompt = '') => {
     const body = new FormData();
     body.append('image', file, 'scene.jpg');
@@ -76,12 +91,37 @@ export const api = {
 
   getRoute: (id: string) => request<RouteDetail>(`/routes/${id}`),
 
-  createRoute: (name: string, notes: string) =>
+  createRoute: (name: string, notes: string, environmentId?: string | null) =>
     request<RouteSummary>('/routes', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ name, notes }),
+      body: JSON.stringify({ name, notes, environmentId: environmentId ?? null }),
     }),
+
+  listEnvironments: () => request<{ environments: Environment[] }>('/environments'),
+
+  createEnvironment: (name: string) =>
+    request<Environment>('/environments', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ name }),
+    }),
+
+  addLandmark: (
+    routeId: string,
+    landmark: { name: string; note: string; latitude?: number; longitude?: number },
+  ) =>
+    request<Landmark>(`/routes/${routeId}/landmarks`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(landmark),
+    }),
+
+  guidance: (routeId: string, latitude: number, longitude: number, heading: number | null) => {
+    const params = new URLSearchParams({ lat: String(latitude), lng: String(longitude) });
+    if (heading !== null) params.set('heading', String(heading));
+    return request<Guidance>(`/routes/${routeId}/guidance?${params.toString()}`);
+  },
 
   addPoints: (
     id: string,

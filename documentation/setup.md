@@ -41,6 +41,12 @@ Copy `server/.env.example` to `server/.env` and change the values.
 | `VLM_MODEL` | provider default | For example `gpt-4o-mini` |
 | `VLM_BASE_URL` | provider default | Change for a compatible server |
 | `MAX_UPLOAD_MB` | `8` | Largest accepted image |
+| `LOCAL_VISION` | `on` | Load the local COCO-SSD model at start |
+| `LOCAL_VISION_MIN_SCORE` | `0.4` | Lowest reported detection score |
+| `LOCAL_VISION_BASE` | `mobilenet_v2` | Or `lite_mobilenet_v2` for a faster, less accurate model |
+| `LOCAL_VISION_FOV_DEG` | `62` | Camera view width, used for clock directions |
+| `GOOGLE_SEARCH_API_KEY` | empty | Google Programmable Search key for Brain 3 |
+| `GOOGLE_SEARCH_CX` | empty | Search engine id from programmablesearchengine.google.com |
 
 ## Web environment
 
@@ -81,17 +87,40 @@ put and get objects in the bucket.
 | `npm run build` | `server/` | Compile TypeScript to `dist/` |
 | `npm start` | `server/` | Run the compiled API |
 | `npm run typecheck` | `server/` | Check types only |
+| `npm run check:model` | `server/` | Load the local model and detect objects in a sample picture |
 | `npm run dev` | `web/` | Start Vite on port 5173 |
 | `npm run build` | `web/` | Type check and make `dist/` |
 | `npm run preview` | `web/` | Serve the built web app |
 | `docker compose up -d` | project root | Start PostgreSQL and MinIO |
 | `docker compose down` | project root | Stop them |
 
+## Local model
+
+The server loads COCO-SSD when it starts. The first load downloads the model
+from the TensorFlow.js host, so it needs a network connection once. After that
+the model stays in memory. Health shows the state in `localDetection`.
+
+If the model fails, the server keeps running and `/vision/detect` answers 503
+with the reason. The cloud scene description still works.
+
+## Google search
+
+Brain 3 uses the official Google Programmable Search JSON API. Make a search
+engine at programmablesearchengine.google.com, then copy its id to
+`GOOGLE_SEARCH_CX`. Enable the Custom Search API in Google Cloud and copy its key
+to `GOOGLE_SEARCH_API_KEY`.
+
+With no key, `/vision/describe` still returns the picture description. It only
+skips the web part and the page says so.
+
 ## Camera and location
 
 The browser gives camera and location access only on `localhost` or on an
 HTTPS page. On a phone, open the site through HTTPS, not through a plain IP
 address.
+
+Compass heading for guidance needs the device orientation event. Some browsers
+do not send it; guidance then works from position only.
 
 ## Problems
 
