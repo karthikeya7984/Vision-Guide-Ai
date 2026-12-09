@@ -20,12 +20,16 @@ subprojects {
 }
 
 // Some plugins (for example tflite_flutter) compile Java for version 11, but
-// the app compiles Kotlin for version 17. Gradle fails when these differ.
-// Set every Java compile task to 17 so all modules use the same target.
-subprojects {
-    tasks.withType<JavaCompile>().configureEach {
-        sourceCompatibility = JavaVersion.VERSION_17.toString()
-        targetCompatibility = JavaVersion.VERSION_17.toString()
+// Kotlin compiles for version 17. Newer Gradle fails when the two differ.
+// Set every Java compile task to 17 just before the build runs, so the plugin
+// build files cannot set it back to 11.
+gradle.taskGraph.whenReady {
+    allprojects {
+        tasks.withType<JavaCompile>().configureEach {
+            sourceCompatibility = JavaVersion.VERSION_17.toString()
+            targetCompatibility = JavaVersion.VERSION_17.toString()
+            options.release.set(17)
+        }
     }
 }
 
