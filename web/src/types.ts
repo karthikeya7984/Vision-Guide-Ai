@@ -28,6 +28,18 @@ export type RouteDetail = RouteSummary & {
   points: RoutePoint[];
 };
 
+export type ImageRecord = {
+  id: string;
+  contentType: string;
+  byteSize: number;
+  description: string | null;
+  createdAt: string;
+};
+
+export type ImageDetail = ImageRecord & {
+  url: string;
+};
+
 export type SceneResult = {
   description: string;
   imageId?: string;

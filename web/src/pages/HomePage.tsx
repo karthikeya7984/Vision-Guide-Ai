@@ -17,6 +17,12 @@ const cards = [
     text: 'Record a path with your phone location and keep it for later.',
   },
   {
+    to: '/images',
+    icon: 'bi-images',
+    title: 'Images',
+    text: 'See the pictures the server stored, and open one.',
+  },
+  {
     to: '/about',
     icon: 'bi-info-circle',
     title: 'About',

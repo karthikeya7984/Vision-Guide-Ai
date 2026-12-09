@@ -1,4 +1,11 @@
-import type { Health, RouteDetail, RouteSummary, SceneResult } from './types';
+import type {
+  Health,
+  ImageDetail,
+  ImageRecord,
+  RouteDetail,
+  RouteSummary,
+  SceneResult,
+} from './types';
 
 const baseUrl =
   (import.meta.env.VITE_API_URL as string | undefined) ??
@@ -60,6 +67,10 @@ export const api = {
     if (prompt) body.append('prompt', prompt);
     return request<SceneResult>('/vision/describe', { method: 'POST', body });
   },
+
+  listImages: () => request<{ images: ImageRecord[] }>('/images'),
+
+  getImage: (id: string) => request<ImageDetail>(`/images/${id}`),
 
   listRoutes: () => request<{ routes: RouteSummary[] }>('/routes'),
 

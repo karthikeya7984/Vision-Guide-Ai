@@ -33,6 +33,8 @@ JavaScript files are needed.
   delete them.
 * **Image store.** Pictures go to S3-compatible storage. The database keeps the
   record, size, type and description. Images come back through temporary links.
+* **Images page.** Lists the stored images and opens one. When storage is off,
+  the page says so and shows the setting to change.
 * **Clear errors.** When image storage or the scene provider is off, the API
   answers with a clear message. The app never invents a result.
 
