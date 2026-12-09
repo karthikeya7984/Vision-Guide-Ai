@@ -1,0 +1,33 @@
+# Local services for development. Run: docker compose up -d
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: visionguide
+      POSTGRES_PASSWORD: visionguide
+      POSTGRES_DB: visionguide
+    ports:
+      - '127.0.0.1:5432:5432'
+    volumes:
+      - visionguide-db:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U visionguide']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  minio:
+    image: minio/minio:latest
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: visionguide
+      MINIO_ROOT_PASSWORD: visionguide123
+    ports:
+      - '127.0.0.1:9000:9000'
+      - '127.0.0.1:9001:9001'
+    volumes:
+      - visionguide-images:/data
+
+volumes:
+  visionguide-db:
+  visionguide-images:
