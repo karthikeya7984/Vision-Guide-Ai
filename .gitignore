@@ -1,0 +1,18 @@
+# Model binaries are large and are not part of the source tree.
+mobile/assets/models/*.tflite
+
+# Backend secrets and local data.
+backend/.env
+backend/*.db
+backend/.venv/
+__pycache__/
+*.pyc
+
+# Build output and tool caches.
+mobile/build/
+mobile/.dart_tool/
+mobile/.flutter-plugins-dependencies
+mobile/android/.gradle/
+mobile/android/local.properties
+mobile/ios/Pods/
+mobile/ios/Flutter/ephemeral/
