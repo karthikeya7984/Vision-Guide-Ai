@@ -98,7 +98,8 @@ Make a route.
 { "name": "Front door to kitchen", "notes": "optional text" }
 ```
 
-Answers 201 with the new route. A wrong name gives 400 `BAD_NAME`.
+Answers 201 with the new route. A wrong name gives 400 `BAD_NAME`. More than
+500 characters of notes gives 400 `BAD_NOTES`.
 
 ## GET /routes/:id
 
@@ -127,9 +128,15 @@ Add points to a route. Send 1 to 500 points.
 { "points": [ { "latitude": 12.9716, "longitude": 77.5946, "heading": 90 } ] }
 ```
 
-Answers 201 `{ "inserted": 1 }`. A point outside the valid range gives 400
-`BAD_POINT`.
+Answers 201 `{ "inserted": 1 }`.
+
+Each point must be an object with a number `latitude` from -90 to 90, a number
+`longitude` from -180 to 180, and an optional `heading`. A heading must be a
+number from 0 to 360, or `null` when the direction is unknown. A bad point
+gives 400 `BAD_POINT`, and the message names the point number. An id that is not
+a valid id gives 400 `BAD_ID`.
 
 ## DELETE /routes/:id
 
-Delete a route and its points. Answers 204. A missing route gives 404.
+Delete a route and its points. Answers 204. A missing route gives 404
+`ROUTE_NOT_FOUND`. An id that is not a valid id gives 400 `BAD_ID`.

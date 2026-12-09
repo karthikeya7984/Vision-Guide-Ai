@@ -13,6 +13,7 @@ export function RoutesPage() {
   const [pointCount, setPointCount] = useState(0);
   const [saving, setSaving] = useState(false);
   const [detail, setDetail] = useState<RouteDetail | null>(null);
+  const [confirmId, setConfirmId] = useState<string | null>(null);
 
   const watchIdRef = useRef<number | null>(null);
   const pointsRef = useRef<DraftPoint[]>([]);
@@ -103,10 +104,11 @@ export function RoutesPage() {
   }
 
   async function removeRoute(id: string) {
-    if (!window.confirm('Delete this route?')) return;
+    setError(null);
     try {
       await api.deleteRoute(id);
       if (detail?.id === id) setDetail(null);
+      setConfirmId(null);
       await loadRoutes();
     } catch (caught) {
       setError(caught instanceof ApiError ? caught.message : 'The route was not deleted.');
@@ -205,21 +207,43 @@ export function RoutesPage() {
                   <td className="small text-secondary">
                     {new Date(route.createdAt).toLocaleString()}
                   </td>
-                  <td className="d-flex gap-2">
-                    <button
-                      className="btn btn-sm btn-outline-primary"
-                      type="button"
-                      onClick={() => void openRoute(route.id)}
-                    >
-                      View
-                    </button>
-                    <button
-                      className="btn btn-sm btn-outline-danger"
-                      type="button"
-                      onClick={() => void removeRoute(route.id)}
-                    >
-                      Delete
-                    </button>
+                  <td>
+                    {confirmId === route.id ? (
+                      <div className="d-flex flex-wrap align-items-center gap-2">
+                        <span className="small">Delete this route?</span>
+                        <button
+                          className="btn btn-sm btn-danger"
+                          type="button"
+                          onClick={() => void removeRoute(route.id)}
+                        >
+                          Yes, delete
+                        </button>
+                        <button
+                          className="btn btn-sm btn-outline-secondary"
+                          type="button"
+                          onClick={() => setConfirmId(null)}
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="d-flex gap-2">
+                        <button
+                          className="btn btn-sm btn-outline-primary"
+                          type="button"
+                          onClick={() => void openRoute(route.id)}
+                        >
+                          View
+                        </button>
+                        <button
+                          className="btn btn-sm btn-outline-danger"
+                          type="button"
+                          onClick={() => setConfirmId(route.id)}
+                        >
+                          Delete
+                        </button>
+                      </div>
+                    )}
                   </td>
                 </tr>
               ))}

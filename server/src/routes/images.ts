@@ -5,6 +5,7 @@ import { query } from '../db.js';
 import { AppError } from '../errors.js';
 import { imageUrl, putImage } from '../storage.js';
 import { readImageUpload } from '../upload.js';
+import { isUuid } from '../validation.js';
 
 export const imagesRouter = Router();
 
@@ -69,6 +70,10 @@ imagesRouter.get(
 imagesRouter.get(
   '/:id',
   asyncHandler(async (request, response) => {
+    if (!isUuid(request.params.id)) {
+      throw new AppError(400, 'BAD_ID', 'The image id is not a valid id.');
+    }
+
     const rows = await query<ImageRow>(
       `SELECT id, storage_key, content_type, byte_size, description, created_at
        FROM images WHERE id = $1`,

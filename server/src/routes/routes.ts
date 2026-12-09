@@ -3,6 +3,7 @@ import { Router } from 'express';
 import { asyncHandler } from '../async-handler.js';
 import { query } from '../db.js';
 import { AppError } from '../errors.js';
+import { isRecord, isUuid } from '../validation.js';
 
 export const routesRouter = Router();
 
@@ -22,27 +23,45 @@ type PointRow = {
   recorded_at: string;
 };
 
-type IncomingPoint = {
-  latitude?: unknown;
-  longitude?: unknown;
-  heading?: unknown;
-};
-
 function isFiniteNumber(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value);
 }
 
-function readPoint(raw: IncomingPoint, index: number) {
+function readPoint(raw: unknown, index: number) {
+  const number = index + 1;
+  if (!isRecord(raw)) {
+    throw new AppError(400, 'BAD_POINT', `Point ${number} must be an object with latitude and longitude.`);
+  }
+
   const { latitude, longitude, heading } = raw;
 
   if (!isFiniteNumber(latitude) || latitude < -90 || latitude > 90) {
-    throw new AppError(400, 'BAD_POINT', `Point ${index} needs a latitude from -90 to 90.`);
+    throw new AppError(
+      400,
+      'BAD_POINT',
+      `Point ${number} needs a latitude from -90 to 90.`,
+    );
   }
   if (!isFiniteNumber(longitude) || longitude < -180 || longitude > 180) {
-    throw new AppError(400, 'BAD_POINT', `Point ${index} needs a longitude from -180 to 180.`);
+    throw new AppError(
+      400,
+      'BAD_POINT',
+      `Point ${number} needs a longitude from -180 to 180.`,
+    );
   }
   if (heading !== undefined && heading !== null && !isFiniteNumber(heading)) {
-    throw new AppError(400, 'BAD_POINT', `Point ${index} has a heading that is not a number.`);
+    throw new AppError(
+      400,
+      'BAD_POINT',
+      `Point ${number} has a heading that is not a number. Send a number from 0 to 360, or null.`,
+    );
+  }
+  if (isFiniteNumber(heading) && (heading < 0 || heading > 360)) {
+    throw new AppError(
+      400,
+      'BAD_POINT',
+      `Point ${number} has a heading outside 0 to 360.`,
+    );
   }
 
   return {
@@ -50,6 +69,13 @@ function readPoint(raw: IncomingPoint, index: number) {
     longitude,
     heading: isFiniteNumber(heading) ? heading : null,
   };
+}
+
+function readRouteId(value: unknown): string {
+  if (!isUuid(value)) {
+    throw new AppError(400, 'BAD_ID', 'The route id is not a valid id.');
+  }
+  return value;
 }
 
 /** Distance between two points in metres. */
@@ -112,6 +138,9 @@ routesRouter.post(
     if (!name || name.length > 120) {
       throw new AppError(400, 'BAD_NAME', 'Give the route a name of 1 to 120 characters.');
     }
+    if (notes && notes.length > 500) {
+      throw new AppError(400, 'BAD_NOTES', 'Keep the notes to 500 characters or fewer.');
+    }
 
     const id = randomUUID();
     const rows = await query<RouteRow>(
@@ -135,9 +164,10 @@ routesRouter.post(
 routesRouter.get(
   '/:id',
   asyncHandler(async (request, response) => {
+    const routeId = readRouteId(request.params.id);
     const routeRows = await query<RouteRow>(
       `SELECT id, name, notes, created_at FROM routes WHERE id = $1`,
-      [request.params.id],
+      [routeId],
     );
     const route = routeRows[0];
     if (!route) {
@@ -171,7 +201,10 @@ routesRouter.get(
 routesRouter.post(
   '/:id/points',
   asyncHandler(async (request, response) => {
-    const rawPoints = Array.isArray(request.body?.points) ? request.body.points : null;
+    const routeId = readRouteId(request.params.id);
+    const rawPoints: unknown[] | null = Array.isArray(request.body?.points)
+      ? (request.body.points as unknown[])
+      : null;
     if (!rawPoints || rawPoints.length === 0) {
       throw new AppError(400, 'POINTS_REQUIRED', 'Send a "points" list with at least one point.');
     }
@@ -181,7 +214,7 @@ routesRouter.post(
 
     const routeRows = await query<{ id: string }>(
       `SELECT id FROM routes WHERE id = $1`,
-      [request.params.id],
+      [routeId],
     );
     if (!routeRows[0]) {
       throw new AppError(404, 'ROUTE_NOT_FOUND', 'There is no route with this id.');
@@ -189,17 +222,17 @@ routesRouter.post(
 
     const existing = await query<{ next_seq: string }>(
       `SELECT COALESCE(MAX(seq), 0) + 1 AS next_seq FROM route_points WHERE route_id = $1`,
-      [request.params.id],
+      [routeId],
     );
     const firstSeq = Number(existing[0]?.next_seq ?? 1);
 
-    const points = (rawPoints as IncomingPoint[]).map(readPoint);
+    const points = rawPoints.map(readPoint);
 
     const values: unknown[] = [];
     const placeholders = points.map((point, index) => {
       const offset = index * 5;
       values.push(
-        request.params.id,
+        routeId,
         firstSeq + index,
         point.latitude,
         point.longitude,
@@ -221,9 +254,10 @@ routesRouter.post(
 routesRouter.delete(
   '/:id',
   asyncHandler(async (request, response) => {
+    const routeId = readRouteId(request.params.id);
     const rows = await query<{ id: string }>(
       `DELETE FROM routes WHERE id = $1 RETURNING id`,
-      [request.params.id],
+      [routeId],
     );
 
     if (!rows[0]) {

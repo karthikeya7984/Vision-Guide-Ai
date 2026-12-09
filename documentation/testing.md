@@ -1,5 +1,29 @@
 # Testing
 
+## End-to-end script
+
+`server/scripts/api-smoke.mjs` starts the API against a real PostgreSQL and
+MinIO, then calls the endpoints:
+
+```bash
+cd server
+npm run test:api
+```
+
+The script:
+
+1. Starts `docker compose up -d` (PostgreSQL and MinIO). Use
+   `npm run test:api -- --no-docker` when they already run.
+2. Makes the `S3_BUCKET` bucket when it is missing.
+3. Starts the built server on port 4100.
+4. Calls `GET /health`, `POST /routes`, `POST /routes/:id/points` (also one bad
+   heading), `GET /routes/:id`, `POST /images`, `GET /images/:id`, opens the
+   image link and runs `DELETE /routes/:id`.
+5. Prints one PASS or FAIL line per check and a total. Exit code 1 on failure.
+
+Docker services stay up after the script. Stop them with
+`docker compose down`.
+
 ## What was checked
 
 | Check | Command | Result |
