@@ -89,6 +89,7 @@ put and get objects in the bucket.
 | `npm run typecheck` | `server/` | Check types only |
 | `npm run check:model` | `server/` | Load the local model and detect objects in a sample picture |
 | `npm run dev` | `web/` | Start Vite on port 5173 |
+| `npm run dev -- --host 0.0.0.0` | `web/` | Same, reachable from the local network |
 | `npm run build` | `web/` | Type check and make `dist/` |
 | `npm run preview` | `web/` | Serve the built web app |
 | `docker compose up -d` | project root | Start PostgreSQL and MinIO |
@@ -115,9 +116,27 @@ skips the web part and the page says so.
 
 ## Camera and location
 
-The browser gives camera and location access only on `localhost` or on an
-HTTPS page. On a phone, open the site through HTTPS, not through a plain IP
-address.
+The browser gives camera, microphone and location access only on `localhost` or
+on an HTTPS page. On a phone, open the site through HTTPS, not through a plain
+IP address.
+
+## Guide mode on a phone
+
+1. Start the API: `cd server && npm run dev`.
+2. Start the web app for the local network: `cd web && npm run dev -- --host 0.0.0.0`.
+3. Make a secure link to the web app. Examples:
+   * `cloudflared tunnel --url http://127.0.0.1:5173`
+   * `ngrok http 5173`
+4. Set `VITE_API_URL` in `web/.env.local` to an API address the phone can
+   reach. With a tunnel for the API, use its `https` link plus `/api/v1`.
+   Start the API with `npm run dev` too.
+5. Open the `https` link in Chrome on the phone. Allow the camera, the
+   microphone and location.
+6. Use the browser menu and tap **Add to home screen**, so the app opens in
+   full screen and starts on the guide page.
+
+Do not use a plain `http://192.168.x.x` address. The phone blocks the camera and
+the microphone on it.
 
 Compass heading for guidance needs the device orientation event. Some browsers
 do not send it; guidance then works from position only.

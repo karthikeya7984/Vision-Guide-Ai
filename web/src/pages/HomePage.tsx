@@ -5,6 +5,12 @@ import type { Health } from '../types';
 
 const cards = [
   {
+    to: '/guide',
+    icon: 'bi-phone',
+    title: 'Guide mode',
+    text: 'Use the phone back camera. Hear obstacles, a scene summary and your way back.',
+  },
+  {
     to: '/assist',
     icon: 'bi-camera-video',
     title: 'Live assist',
@@ -55,8 +61,8 @@ export function HomePage() {
       <section className="py-4">
         <h1 className="display-6 fw-bold">See beyond limits.</h1>
         <p className="lead text-secondary">
-          A voice-first helper for blind and low-vision users. Describe a scene,
-          save a route and listen to the result.
+          A voice-first helper for blind and low-vision users. Open guide mode
+          on your phone, describe a scene, save a route and listen to the result.
         </p>
 
         <div className="alert alert-warning" role="note">

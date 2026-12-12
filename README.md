@@ -2,9 +2,10 @@
 
 **See Beyond Limits. Navigate with Confidence.**
 
-A voice-first web helper for blind and low-vision users. It takes a picture,
-asks a cloud model for a short scene description, speaks the answer, and keeps
-recorded routes on a server.
+A voice-first helper for blind and low-vision users. Guide mode runs on the
+phone back camera: it takes pictures by itself, says where close objects are,
+summarises the scene and remembers your path. You can also take a picture by
+hand, ask for a description, and keep routes on a server.
 
 > **Safety notice.** This app is a helper, not a replacement for a cane, a guide
 > dog, a sighted assistant or your own attention. It cannot detect obstacles by
@@ -20,7 +21,7 @@ recorded routes on a server.
 | Data | PostgreSQL |
 | Images | S3-compatible object storage (AWS S3, MinIO, Cloudflare R2) |
 | Local AI model | COCO-SSD object detection (TensorFlow.js), loads at server start |
-| Voice | Browser speech API (speech synthesis), on the device |
+| Voice | Browser speech synthesis and speech recognition (Chrome on Android), on the device |
 
 TypeScript is used for both apps. It compiles to JavaScript, so no separate
 JavaScript files are needed.
@@ -31,13 +32,23 @@ JavaScript files are needed.
 | --- | --- | --- |
 | 1. Directional object intelligence | Where is the object? | `POST /vision/detect`: local COCO-SSD model, clock hour relative to your forward direction, proximity band, spoken phrase, nearest first |
 | 2. Intelligent route memory | Where am I, and where do I go? | Places, routes with points and landmarks, and `GET /routes/:id/guidance` for return guidance |
-| 3. Scene understanding | What am I looking at? | `POST /vision/describe`: scene summary, Google search of public information, checked sources, spoken answer |
+| 3. Scene understanding | What am I looking at? | `POST /vision/describe` and `/vision/frame`: scene summary, Google search of public information, checked sources, spoken answer |
 
 The brains are separate. If Brain 3 (cloud AI or search) is off, Brain 1 still
 works. Brain 2 needs a database and browser location.
 
+In guide mode the three brains run together. The phone sends one automatic
+picture to `POST /vision/frame`. That call always returns Brain 1, and returns
+Brain 3 when the page asks for a summary. Brain 2 runs on the phone at the same
+time: it records location points and asks for guidance. You are not asked to
+take a picture.
+
 ## Features
 
+* **Guide mode.** A phone page with the back camera. It takes a picture every
+  2 to 8 seconds by itself and speaks the nearest close objects. It can give an
+  automatic scene summary every 5 pictures. It records your path and guides you
+  back on a saved one. Voice commands work while it runs.
 * **Live assist.** Show the camera feed, take a picture, hear a short scene
   description. You can also choose a photo from the device.
 * **Object detection.** The server loads a local COCO-SSD model at start and
@@ -61,7 +72,8 @@ visionguide_ai/
     src/routes/      health, routes, images, vision
     src/services/    scene description provider
   web/               React + TypeScript client (Vite)
-    src/pages/       Home, Live assist, Saved routes, About
+    src/pages/       Home, Guide mode, Live assist, Saved routes, Images, About
+    src/speech.ts    speech output and speech recognition wrappers
   documentation/     architecture, setup, API, testing
   docker-compose.yml local PostgreSQL and MinIO
 ```
@@ -108,6 +120,24 @@ npm run dev
 ```
 
 Open http://127.0.0.1:5173.
+
+### 4. Use guide mode on a phone
+
+The camera, the microphone and location need a secure page. A plain `http`
+address on the local network is not secure, so the phone blocks them.
+
+1. Start the web app on all network cards: `npm run dev -- --host 0.0.0.0`.
+2. Give the phone a secure link to the page. Two easy ways:
+   * Use a tunnel, for example `cloudflared tunnel --url http://127.0.0.1:5173`
+     or `ngrok http 5173`, and open the `https` link on the phone.
+   * Or serve the built app from an `https` host.
+3. Set `VITE_API_URL` in `web/.env.local` to the API address the phone can
+   reach, for example the tunnel link plus `/api/v1`.
+4. Open the page on the phone, then use the browser menu and tap **Add to home
+   screen**. The app then opens in full screen.
+
+Guide mode needs Chrome on Android for voice commands. On a computer, open
+http://127.0.0.1:5173/guide in Chrome to try it with the built-in camera.
 
 ### Build for production
 
@@ -197,12 +227,15 @@ Set `SAMPLE_IMAGE` to use your own file, or `SAMPLE_IMAGE_URL` for a link.
 ## Status
 
 * Server: `npm run typecheck` and `npm run build` pass.
+* Guide mode: the page, the voice commands and the app manifest are written and
+  type-checked. They were not run on a phone: no camera, microphone, location or
+  compass test was done here.
 * Local model: `npm run check:model` loads COCO-SSD, finds objects in a sample
   picture and prints clock directions.
 * Guidance math: checked in a temporary script (distance 111 m and bearing 0
   degrees for 0.001 degree north; 90 for east; turn left/right signs correct).
-* Not checked: the search call (no Google key) and the guidance endpoint over
-  HTTP (no database).
+* Not checked: the search call (no Google key), `POST /vision/frame` over HTTP,
+  and the guidance endpoint over HTTP (no database).
 * Server start without a database gives the clear message "Cannot reach the
   database" and exit code 1.
 * Web: `npm run typecheck` passes. `vite build` could not run on the development

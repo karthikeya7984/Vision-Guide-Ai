@@ -93,6 +93,14 @@ export type SearchResult = {
   snippet: string;
 };
 
+export type FrameResult = {
+  model: string;
+  headingOffsetDeg: number;
+  detections: LocalDetection[];
+  scene: SceneResult | null;
+  sceneError: string | null;
+};
+
 export type SceneResult = {
   description: string;
   context: string | null;

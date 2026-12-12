@@ -17,13 +17,25 @@ Express API (TypeScript)
 
 * `web/src/api.ts` is the only place that calls the server. It adds the API key
   header when `VITE_API_KEY` is set, and turns error bodies into `ApiError`.
-* `web/src/pages/` holds four pages: Home, Live assist, Saved routes, About.
+* `web/src/pages/` holds six pages: Home, Guide mode, Live assist, Saved routes,
+  Images, About.
 * `web/src/components/Layout.tsx` holds the navigation and the safety footer.
 * Styling uses Bootstrap components and Tailwind utility classes. Tailwind is
   imported without its reset, so it does not change Bootstrap styles.
 * The camera uses `getUserMedia`, a canvas captures one frame, and the frame
   goes to the server as a JPEG.
-* Voice uses `speechSynthesis` in the browser. The text stays on the device.
+* Voice output uses `speechSynthesis` in the browser. Voice commands use
+  `SpeechRecognition` (Chrome on Android). Both stay on the device; the text is
+  not sent to this server.
+* `web/src/speech.ts` wraps both with small types, so the pages can check for
+  missing support instead of failing.
+* `web/src/pages/GuidePage.tsx` is the phone page. It chains one timer after
+  another, so a slow picture never piles up. Each tick makes one small JPEG
+  (longest side 640 px) and posts it to `/vision/frame`. Brain 2 runs beside it:
+  `watchPosition` keeps the path points, and a 4 second timer asks for guidance
+  when the user starts it.
+* `web/public/manifest.webmanifest` makes the app installable on the phone
+  home screen. `/guide` is the start page.
 * Location uses `watchPosition`. The page collects points and sends them in
   groups of 100.
 
@@ -55,9 +67,14 @@ Express API (TypeScript)
 | --- | --- | --- |
 | 1. Directional object intelligence | `services/local-vision.ts`, `image-decode.ts`, `routes/vision.ts` `/detect` | Where is the object? Clock hour, direction word, proximity band and a short phrase |
 | 2. Route memory | `routes/environments.ts`, `routes/landmarks.ts`, `routes/guidance.ts`, `geometry.ts` | Where am I, and which way next? Saved points plus position and heading |
-| 3. Scene understanding | `services/vlm.ts`, `services/web-search.ts`, `routes/vision.ts` `/describe` | What is this, and what do public sources say? |
+| 3. Scene understanding | `services/vlm.ts`, `services/web-search.ts`, `routes/vision.ts` `/describe`, `/frame` | What is this, and what do public sources say? |
 
-The pages call each brain directly. A failure in Brain 3 (no key, provider
+In guide mode, one automatic picture goes to `/vision/frame`. That route runs
+Brain 1 on every frame and Brain 3 only when asked. Brain 2 runs on the phone at
+the same time, so no brain waits for another. The automatic summary runs every
+5 frames by default to keep provider cost and speech time low.
+
+The other pages call each brain directly. A failure in Brain 3 (no key, provider
 down, search error) returns a description or a clear message and leaves Brain 1
 and Brain 2 alone.
 
@@ -110,5 +127,9 @@ offline. A browser version cannot do that in the same way:
   connection. Object detection does not.
 * Camera and location need `localhost` or HTTPS.
 * Location accuracy depends on the device and the browser.
-* There is no route guidance engine. A saved route is a list of points; the app
-  shows the start point and the length only.
+* Route guidance now exists (`/routes/:id/guidance`), but it is based on saved
+  points and the browser position, not on a room map. Indoor position can drift.
+* Voice recognition and camera need Chrome on Android or Chrome on a computer,
+  plus an HTTPS page.
+* The phone sends each picture to the server, so guide mode needs a network
+  connection to that server. Detection does not run in the phone.

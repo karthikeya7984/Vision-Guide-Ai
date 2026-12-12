@@ -1,0 +1,845 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { api, ApiError } from '../api';
+import { createRecognition, speak, stopSpeaking } from '../speech';
+import type {
+  Environment,
+  Guidance,
+  LocalDetection,
+  RouteSummary,
+  SceneResult,
+} from '../types';
+
+type TrackPoint = { latitude: number; longitude: number; heading: number | null };
+
+const INTERVAL_CHOICES = [2, 3, 4, 6, 8];
+const AUTO_SUMMARY_EVERY = 5;
+
+const COMMAND_HELP = [
+  'start guide or stop guide',
+  'describe or what is in front',
+  'where am I',
+  'guide me back',
+  'save path',
+  'faster or slower',
+  'repeat',
+  'help',
+];
+
+function isClose(detection: LocalDetection): boolean {
+  return detection.proximity === 'very_close' || detection.proximity === 'close';
+}
+
+export function GuidePage() {
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+  const timerRef = useRef<number | null>(null);
+  const runningRef = useRef(false);
+  const busyRef = useRef(false);
+  const intervalRef = useRef(4);
+  const autoSummaryRef = useRef(true);
+  const framesRef = useRef(0);
+  const lastObstacleRef = useRef<{ text: string; at: number }>({ text: '', at: 0 });
+  const trackRef = useRef<TrackPoint[]>([]);
+  const watchIdRef = useRef<number | null>(null);
+  const headingRef = useRef<number | null>(null);
+  const guideTimerRef = useRef<number | null>(null);
+  const guideRouteRef = useRef('');
+  const lastGuidanceRef = useRef('');
+  const voiceOnRef = useRef(false);
+  const recognitionRef = useRef<ReturnType<typeof createRecognition>>(null);
+  const restartTimerRef = useRef<number | null>(null);
+
+  const [running, setRunning] = useState(false);
+  const [starting, setStarting] = useState(false);
+  const [cameraError, setCameraError] = useState<string | null>(null);
+  const [frameError, setFrameError] = useState<string | null>(null);
+  const [detections, setDetections] = useState<LocalDetection[] | null>(null);
+  const [scene, setScene] = useState<SceneResult | null>(null);
+  const [sceneNote, setSceneNote] = useState<string | null>(null);
+  const [intervalSec, setIntervalSec] = useState(4);
+  const [autoSummary, setAutoSummary] = useState(true);
+  const [frameCount, setFrameCount] = useState(0);
+  const [lastSpoken, setLastSpoken] = useState<string | null>(null);
+  const [voiceOn, setVoiceOn] = useState(false);
+  const [voiceError, setVoiceError] = useState<string | null>(null);
+  const [heard, setHeard] = useState<string | null>(null);
+  const [speechUnavailable, setSpeechUnavailable] = useState(false);
+
+  const [routes, setRoutes] = useState<RouteSummary[]>([]);
+  const [environments, setEnvironments] = useState<Environment[]>([]);
+  const [routeId, setRouteId] = useState('');
+  const [environmentId, setEnvironmentId] = useState('');
+  const [placeName, setPlaceName] = useState('');
+  const [trackCount, setTrackCount] = useState(0);
+  const [savingPath, setSavingPath] = useState(false);
+  const [guidance, setGuidance] = useState<Guidance | null>(null);
+  const [guiding, setGuiding] = useState(false);
+  const [pathNote, setPathNote] = useState<string | null>(null);
+
+  const say = useCallback((text: string) => {
+    setLastSpoken(text);
+    if (!speak(text)) setSpeechUnavailable(true);
+  }, []);
+
+  const loadMemory = useCallback(async () => {
+    try {
+      const [routeList, placeList] = await Promise.all([
+        api.listRoutes(),
+        api.listEnvironments(),
+      ]);
+      setRoutes(routeList.routes);
+      setEnvironments(placeList.environments);
+    } catch {
+      // The server may be down. Guide mode still works for detection.
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadMemory();
+  }, [loadMemory]);
+
+  /* Compass heading. Brain 2 uses it to say left and right. */
+  useEffect(() => {
+    const onOrientation = (event: Event) => {
+      const orientation = event as DeviceOrientationEvent & {
+        webkitCompassHeading?: number;
+      };
+      if (typeof orientation.webkitCompassHeading === 'number') {
+        headingRef.current = orientation.webkitCompassHeading;
+        return;
+      }
+      if (orientation.absolute && orientation.alpha !== null) {
+        headingRef.current = (360 - orientation.alpha) % 360;
+      }
+    };
+    window.addEventListener('deviceorientationabsolute', onOrientation);
+    window.addEventListener('deviceorientation', onOrientation);
+    return () => {
+      window.removeEventListener('deviceorientationabsolute', onOrientation);
+      window.removeEventListener('deviceorientation', onOrientation);
+    };
+  }, []);
+
+  useEffect(() => {
+    intervalRef.current = intervalSec;
+  }, [intervalSec]);
+
+  useEffect(() => {
+    autoSummaryRef.current = autoSummary;
+  }, [autoSummary]);
+
+  const stopTrack = useCallback(() => {
+    if (watchIdRef.current !== null) {
+      navigator.geolocation.clearWatch(watchIdRef.current);
+      watchIdRef.current = null;
+    }
+  }, []);
+
+  const stopGuidance = useCallback(() => {
+    if (guideTimerRef.current !== null) {
+      window.clearInterval(guideTimerRef.current);
+      guideTimerRef.current = null;
+    }
+    guideRouteRef.current = '';
+    lastGuidanceRef.current = '';
+    setGuiding(false);
+    setGuidance(null);
+  }, []);
+
+  const stopEverything = useCallback(() => {
+    runningRef.current = false;
+    setRunning(false);
+    if (timerRef.current !== null) {
+      window.clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+    stopTrack();
+    stopGuidance();
+    streamRef.current?.getTracks().forEach((track) => track.stop());
+    streamRef.current = null;
+    stopSpeaking();
+  }, [stopGuidance, stopTrack]);
+
+  useEffect(() => {
+    return () => {
+      runningRef.current = false;
+      if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+      if (restartTimerRef.current !== null) window.clearTimeout(restartTimerRef.current);
+      if (watchIdRef.current !== null) navigator.geolocation.clearWatch(watchIdRef.current);
+      if (guideTimerRef.current !== null) window.clearInterval(guideTimerRef.current);
+      streamRef.current?.getTracks().forEach((track) => track.stop());
+      recognitionRef.current?.abort();
+      stopSpeaking();
+    };
+  }, []);
+
+  /* ---------- brain 1 and 3: one photo, one request ---------- */
+
+  async function grabImage(): Promise<Blob | null> {
+    const video = videoRef.current;
+    if (!video || video.videoWidth === 0) return null;
+
+    const scale = Math.min(1, 640 / Math.max(video.videoWidth, video.videoHeight));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.round(video.videoWidth * scale);
+    canvas.height = Math.round(video.videoHeight * scale);
+    const context = canvas.getContext('2d');
+    if (!context) return null;
+    context.drawImage(video, 0, 0, canvas.width, canvas.height);
+
+    return new Promise<Blob | null>((resolve) =>
+      canvas.toBlob(resolve, 'image/jpeg', 0.7),
+    );
+  }
+
+  async function runFrame(options: { description?: boolean } = {}) {
+    if (busyRef.current) return;
+    busyRef.current = true;
+    try {
+      const blob = await grabImage();
+      if (!blob) return;
+
+      const offset = Number(window.localStorage.getItem('vg.headingOffset') ?? '0') || 0;
+      const result = await api.analyzeFrame(blob, offset, {
+        describe: options.description === true,
+      });
+
+      framesRef.current += 1;
+      setFrameCount(framesRef.current);
+      setDetections(result.detections);
+      setFrameError(null);
+
+      const closeOnes = result.detections.filter(isClose).slice(0, 2);
+      if (closeOnes.length > 0) {
+        const text = closeOnes.map((item) => item.phrase).join(' ');
+        const now = Date.now();
+        const repeat = lastObstacleRef.current;
+        if (text !== repeat.text || now - repeat.at > 8000) {
+          lastObstacleRef.current = { text, at: now };
+          say(text);
+        }
+      }
+
+      if (result.scene) {
+        setScene(result.scene);
+        setSceneNote(result.scene.searchError ?? null);
+        say(result.scene.context ?? result.scene.description);
+      }
+      if (result.sceneError) setSceneNote(result.sceneError);
+    } catch (caught) {
+      setFrameError(
+        caught instanceof ApiError ? caught.message : 'The picture could not be analysed.',
+      );
+    } finally {
+      busyRef.current = false;
+    }
+  }
+
+  async function autoSummaryDue(): Promise<boolean> {
+    return autoSummaryRef.current && framesRef.current % AUTO_SUMMARY_EVERY === 0;
+  }
+
+  function scheduleNext() {
+    if (!runningRef.current) return;
+    timerRef.current = window.setTimeout(() => {
+      void (async () => {
+        const withSummary = await autoSummaryDue();
+        await runFrame({ description: withSummary });
+        scheduleNext();
+      })();
+    }, intervalRef.current * 1000);
+  }
+
+  async function startGuide() {
+    if (runningRef.current) return;
+    setCameraError(null);
+    setFrameError(null);
+    setStarting(true);
+
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setCameraError('This browser has no camera access. Open the app with https or on localhost.');
+      setStarting(false);
+      return;
+    }
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 } },
+        audio: false,
+      });
+      streamRef.current = stream;
+      if (videoRef.current) {
+        videoRef.current.srcObject = stream;
+        await videoRef.current.play();
+      }
+    } catch {
+      setCameraError('The browser did not allow the camera. Allow camera access and try again.');
+      setStarting(false);
+      return;
+    }
+
+    runningRef.current = true;
+    setRunning(true);
+    setStarting(false);
+    framesRef.current = 0;
+    setFrameCount(0);
+    say('Guide mode is on. The camera takes a picture every few seconds.');
+
+    startTrack();
+    await runFrame({ description: false });
+    scheduleNext();
+  }
+
+  /* ---------- brain 2: indoor spatial memory ---------- */
+
+  function startTrack() {
+    if (!navigator.geolocation) {
+      setPathNote('This browser has no location support. Path memory is off.');
+      return;
+    }
+    if (watchIdRef.current !== null) return;
+
+    watchIdRef.current = navigator.geolocation.watchPosition(
+      (position) => {
+        const point: TrackPoint = {
+          latitude: position.coords.latitude,
+          longitude: position.coords.longitude,
+          heading:
+            position.coords.heading !== null && Number.isFinite(position.coords.heading)
+              ? position.coords.heading
+              : null,
+        };
+        const last = trackRef.current[trackRef.current.length - 1];
+        if (
+          !last ||
+          Math.abs(last.latitude - point.latitude) > 0.00002 ||
+          Math.abs(last.longitude - point.longitude) > 0.00002
+        ) {
+          trackRef.current.push(point);
+          setTrackCount(trackRef.current.length);
+        }
+      },
+      () => {
+        setPathNote('Location is not available. Allow location to save paths and guide back.');
+      },
+      { enableHighAccuracy: true, maximumAge: 2000, timeout: 15000 },
+    );
+  }
+
+  async function savePath() {
+    const name = placeName.trim() || `Walk ${new Date().toLocaleString()}`;
+    const points = trackRef.current;
+    if (points.length < 2) {
+      say('Walk a few steps first. Then save the path.');
+      setPathNote('A path needs at least two location points.');
+      return;
+    }
+
+    setSavingPath(true);
+    setPathNote(null);
+    try {
+      const created = await api.createRoute(name, '', environmentId || null);
+      for (let start = 0; start < points.length; start += 100) {
+        await api.addPoints(created.id, points.slice(start, start + 100));
+      }
+      trackRef.current = [];
+      setTrackCount(0);
+      setPlaceName('');
+      await loadMemory();
+      setRouteId(created.id);
+      say(`Path saved as ${name}.`);
+      setPathNote(`Path saved as ${name} with ${points.length} points.`);
+    } catch (caught) {
+      const message = caught instanceof ApiError ? caught.message : 'The path was not saved.';
+      setPathNote(message);
+      say(message);
+    } finally {
+      setSavingPath(false);
+    }
+  }
+
+  function guideBack() {
+    const chosen = guideRouteRef.current || routeId;
+    if (!chosen) {
+      say('Choose a saved path first.');
+      setPathNote('Choose a saved path, then ask for guidance.');
+      return;
+    }
+    if (!navigator.geolocation) {
+      say('This browser has no location support, so guidance cannot start.');
+      return;
+    }
+
+    stopGuidance();
+    guideRouteRef.current = chosen;
+    setGuiding(true);
+
+    const ask = async () => {
+      navigator.geolocation.getCurrentPosition(
+        (position) => {
+          void (async () => {
+            try {
+              const result = await api.guidance(
+                chosen,
+                position.coords.latitude,
+                position.coords.longitude,
+                headingRef.current,
+              );
+              setGuidance(result);
+              if (result.instruction !== lastGuidanceRef.current) {
+                lastGuidanceRef.current = result.instruction;
+                say(result.instruction);
+              }
+              if (result.status === 'arrived') stopGuidance();
+            } catch (caught) {
+              const message =
+                caught instanceof ApiError ? caught.message : 'Guidance stopped.';
+              setPathNote(message);
+              say(message);
+              stopGuidance();
+            }
+          })();
+        },
+        () => {
+          setPathNote('Location is not available, so guidance stopped.');
+          stopGuidance();
+        },
+        { enableHighAccuracy: true, maximumAge: 2000, timeout: 15000 },
+      );
+    };
+
+    void ask();
+    guideTimerRef.current = window.setInterval(() => void ask(), 4000);
+  }
+
+  /* ---------- voice commands ---------- */
+
+  const handleCommand = useCallback(
+    (raw: string) => {
+      const text = raw.toLowerCase().trim();
+      setHeard(raw);
+
+      if (/\b(stop|stop guide|stop camera)\b/.test(text)) {
+        stopEverything();
+        say('Guide mode stopped.');
+        return;
+      }
+      if (/\b(start|start guide)\b/.test(text)) {
+        if (!runningRef.current) void startGuide();
+        return;
+      }
+      if (/(describe|what is in front|what is around|scene)/.test(text)) {
+        void runFrame({ description: true });
+        return;
+      }
+      if (/(where am i|where am i right now)/.test(text)) {
+        navigator.geolocation?.getCurrentPosition(
+          (position) => {
+            const name = placeName.trim();
+            say(
+              `${name ? `You are in ${name}. ` : ''}Position ${position.coords.latitude.toFixed(5)}, ${position.coords.longitude.toFixed(5)}. I cannot measure rooms.`,
+            );
+          },
+          () => say('Location is not available, so I cannot say where you are.'),
+        );
+        return;
+      }
+      if (/(guide me back|guide back|take me back|find my path)/.test(text)) {
+        guideBack();
+        return;
+      }
+      if (/(save path|save this path|remember this path)/.test(text)) {
+        void savePath();
+        return;
+      }
+      if (/(faster|quicker)/.test(text)) {
+        const next = Math.max(2, intervalSec - 1);
+        setIntervalSec(next);
+        say(`A picture every ${next} seconds.`);
+        return;
+      }
+      if (/(slower|fewer pictures)/.test(text)) {
+        const next = Math.min(8, intervalSec + 1);
+        setIntervalSec(next);
+        say(`A picture every ${next} seconds.`);
+        return;
+      }
+      if (/(repeat|again)/.test(text)) {
+        if (lastSpoken) say(lastSpoken);
+        return;
+      }
+      if (/(help|commands)/.test(text)) {
+        say(`You can say: ${COMMAND_HELP.join(', ')}.`);
+        return;
+      }
+
+      say('I did not understand that. Say help for the commands.');
+    },
+    [environmentId, intervalSec, lastSpoken, placeName, routeId, say, stopEverything],
+  );
+
+  const startListening = useCallback(() => {
+    const recognition = createRecognition();
+    if (!recognition) {
+      setVoiceError('This browser has no speech recognition. Use Chrome on Android.');
+      setVoiceOn(false);
+      voiceOnRef.current = false;
+      return;
+    }
+
+    recognitionRef.current = recognition;
+    recognition.onresult = (event) => {
+      let transcript = '';
+      for (let index = event.resultIndex; index < event.results.length; index += 1) {
+        const part = event.results[index];
+        if (part?.[0]?.transcript) transcript += part[0].transcript;
+      }
+      if (transcript.trim()) handleCommand(transcript);
+    };
+    recognition.onerror = (event) => {
+      if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
+        setVoiceError('The browser did not allow the microphone. Allow it and try again.');
+        setVoiceOn(false);
+        voiceOnRef.current = false;
+      }
+    };
+    recognition.onend = () => {
+      if (!voiceOnRef.current) return;
+      restartTimerRef.current = window.setTimeout(() => {
+        try {
+          recognition.start();
+        } catch {
+          // Already running.
+        }
+      }, 400);
+    };
+
+    try {
+      recognition.start();
+      setVoiceError(null);
+      setVoiceOn(true);
+      voiceOnRef.current = true;
+      say('Voice commands are on. Say help to hear the commands.');
+    } catch {
+      setVoiceError('The microphone did not start. Try again.');
+    }
+  }, [handleCommand, say]);
+
+  function stopListening() {
+    voiceOnRef.current = false;
+    setVoiceOn(false);
+    if (restartTimerRef.current !== null) {
+      window.clearTimeout(restartTimerRef.current);
+      restartTimerRef.current = null;
+    }
+    recognitionRef.current?.stop();
+    recognitionRef.current = null;
+    stopSpeaking();
+  }
+
+  const nearest = detections?.[0] ?? null;
+
+  return (
+    <div>
+      <h1 className="h3">Guide mode</h1>
+      <p className="text-secondary">
+        Use the back camera on your phone. The app takes a picture every few
+        seconds by itself. Three helpers work at the same time: obstacle
+        directions, path memory, and a scene summary. Speak a command to ask
+        for more.
+      </p>
+
+      <div className="alert alert-warning" role="note">
+        <strong>Safety notice.</strong> These helpers can miss obstacles. Keep
+        your cane and your attention. Distances are estimates from the picture.
+      </div>
+
+      <div className="row g-4">
+        <div className="col-lg-7">
+          <div className="vg-card p-3">
+            <div className="ratio ratio-4x3 bg-dark rounded overflow-hidden">
+              <video
+                ref={videoRef}
+                muted
+                playsInline
+                aria-label="Back camera preview"
+                style={{ objectFit: 'cover' }}
+              />
+            </div>
+
+            <div className="d-flex flex-wrap gap-2 mt-3">
+              {!running ? (
+                <button
+                  className="btn btn-primary btn-lg"
+                  type="button"
+                  onClick={() => void startGuide()}
+                  disabled={starting}
+                >
+                  <i className="bi bi-camera-video me-1" aria-hidden="true" />
+                  {starting ? 'Starting...' : 'Start guide'}
+                </button>
+              ) : (
+                <button className="btn btn-danger btn-lg" type="button" onClick={stopEverything}>
+                  Stop guide
+                </button>
+              )}
+
+              <button
+                className="btn btn-outline-primary"
+                type="button"
+                onClick={() => void runFrame({ description: true })}
+                disabled={!running}
+              >
+                Describe scene
+              </button>
+
+              {voiceOn ? (
+                <button className="btn btn-outline-secondary" type="button" onClick={stopListening}>
+                  Voice commands on, stop
+                </button>
+              ) : (
+                <button
+                  className="btn btn-outline-primary"
+                  type="button"
+                  onClick={startListening}
+                >
+                  <i className="bi bi-mic me-1" aria-hidden="true" />
+                  Voice commands
+                </button>
+              )}
+            </div>
+
+            {cameraError && <p className="text-danger small mt-3 mb-0">{cameraError}</p>}
+            {voiceError && <p className="text-danger small mt-2 mb-0">{voiceError}</p>}
+            {speechUnavailable && (
+              <p className="small text-secondary mt-2 mb-0">
+                This browser cannot speak. Read the text on the screen.
+              </p>
+            )}
+
+            <dl className="row small text-secondary mt-3 mb-0">
+              <dt className="col-6">Pictures taken</dt>
+              <dd className="col-6 text-end mb-1">{frameCount}</dd>
+              <dt className="col-6">Path points</dt>
+              <dd className="col-6 text-end mb-1">{trackCount}</dd>
+              <dt className="col-6">Heard command</dt>
+              <dd className="col-6 text-end mb-0">{heard ?? '-'}</dd>
+            </dl>
+          </div>
+
+          <div className="vg-card p-3 mt-3" aria-live="polite">
+            <h2 className="h6 text-uppercase text-secondary">Obstacles</h2>
+            {!detections && <p className="text-secondary mb-0">Start the guide to see objects.</p>}
+            {detections && detections.length === 0 && (
+              <p className="mb-0">No objects were found in the last picture.</p>
+            )}
+            {nearest && (
+              <p className="fw-semibold mb-2">
+                Nearest: {nearest.label}, {nearest.direction}, {nearest.clock} O&apos;clock.
+              </p>
+            )}
+            {detections && detections.length > 0 && (
+              <ul className="mb-0 ps-3">
+                {detections.slice(0, 8).map((item, index) => (
+                  <li key={`${item.label}-${index}`}>
+                    {item.phrase} ({Math.round(item.score * 100)} percent)
+                  </li>
+                ))}
+              </ul>
+            )}
+            {frameError && <p className="text-danger small mt-2 mb-0">{frameError}</p>}
+          </div>
+
+          <div className="vg-card p-3 mt-3" aria-live="polite">
+            <h2 className="h6 text-uppercase text-secondary">Scene summary</h2>
+            {scene ? (
+              <>
+                <p className="mb-2">{scene.description}</p>
+                {scene.context && <p className="mb-2">{scene.context}</p>}
+              </>
+            ) : (
+              <p className="text-secondary mb-0">
+                No summary yet. It appears when you say describe, or every few
+                pictures when the automatic summary is on.
+              </p>
+            )}
+            {sceneNote && <p className="small text-secondary mb-0">{sceneNote}</p>}
+          </div>
+        </div>
+
+        <div className="col-lg-5">
+          <div className="vg-card p-3">
+            <h2 className="h6 text-uppercase text-secondary">Picture timing</h2>
+            <label className="form-label" htmlFor="guide-interval">
+              Take a picture every
+            </label>
+            <select
+              id="guide-interval"
+              className="form-select"
+              value={intervalSec}
+              onChange={(event) => setIntervalSec(Number(event.target.value))}
+            >
+              {INTERVAL_CHOICES.map((seconds) => (
+                <option key={seconds} value={seconds}>
+                  {seconds} seconds
+                </option>
+              ))}
+            </select>
+
+            <div className="form-check form-switch mt-3">
+              <input
+                className="form-check-input"
+                type="checkbox"
+                role="switch"
+                id="auto-summary"
+                checked={autoSummary}
+                onChange={(event) => setAutoSummary(event.target.checked)}
+              />
+              <label className="form-check-label" htmlFor="auto-summary">
+                Automatic scene summary every {AUTO_SUMMARY_EVERY} pictures
+              </label>
+            </div>
+
+            <label className="form-label mt-3" htmlFor="guide-offset">
+              Phone to body direction (degrees)
+            </label>
+            <input
+              id="guide-offset"
+              className="form-control"
+              type="number"
+              min={-180}
+              max={180}
+              step={5}
+              defaultValue={
+                Number(window.localStorage.getItem('vg.headingOffset') ?? '0') || 0
+              }
+              onChange={(event) => {
+                const value = Number(event.target.value);
+                if (Number.isFinite(value)) {
+                  window.localStorage.setItem('vg.headingOffset', String(value));
+                }
+              }}
+            />
+            <p className="small text-secondary mb-0">
+              0 means the phone faces the same way as your body. Clock
+              directions use this value.
+            </p>
+
+            <button
+              className="btn btn-outline-secondary btn-sm mt-2"
+              type="button"
+              onClick={() => lastSpoken && say(lastSpoken)}
+              disabled={!lastSpoken}
+            >
+              Repeat last message
+            </button>
+          </div>
+
+          <div className="vg-card p-3 mt-3">
+            <h2 className="h6 text-uppercase text-secondary">Saved path</h2>
+            <p className="small text-secondary">
+              Guide mode records your location while it runs. Save it to find
+              your way back later.
+            </p>
+
+            <label className="form-label" htmlFor="guide-place">
+              Place (optional)
+            </label>
+            <select
+              id="guide-place"
+              className="form-select"
+              value={environmentId}
+              onChange={(event) => setEnvironmentId(event.target.value)}
+            >
+              <option value="">No place</option>
+              {environments.map((place) => (
+                <option key={place.id} value={place.id}>
+                  {place.name}
+                </option>
+              ))}
+            </select>
+
+            <label className="form-label mt-2" htmlFor="guide-path-name">
+              Path name
+            </label>
+            <input
+              id="guide-path-name"
+              className="form-control"
+              value={placeName}
+              maxLength={120}
+              onChange={(event) => setPlaceName(event.target.value)}
+              placeholder="For example: Door to desk"
+            />
+
+            <button
+              className="btn btn-outline-primary mt-3"
+              type="button"
+              onClick={() => void savePath()}
+              disabled={savingPath}
+            >
+              {savingPath ? 'Saving...' : `Save path (${trackCount} points)`}
+            </button>
+
+            <hr />
+
+            <label className="form-label" htmlFor="guide-route">
+              Saved path to follow
+            </label>
+            <select
+              id="guide-route"
+              className="form-select"
+              value={routeId}
+              onChange={(event) => setRouteId(event.target.value)}
+            >
+              <option value="">Choose a path</option>
+              {routes.map((route) => (
+                <option key={route.id} value={route.id}>
+                  {route.name} ({route.pointCount} points)
+                </option>
+              ))}
+            </select>
+
+            <div className="d-flex gap-2 mt-3">
+              {guiding ? (
+                <button className="btn btn-danger" type="button" onClick={stopGuidance}>
+                  Stop guidance
+                </button>
+              ) : (
+                <button className="btn btn-primary" type="button" onClick={guideBack}>
+                  <i className="bi bi-compass me-1" aria-hidden="true" />
+                  Guide me back
+                </button>
+              )}
+            </div>
+
+            {guidance && (
+              <div
+                className={`alert mt-3 mb-0 ${
+                  guidance.status === 'off_route' ? 'alert-warning' : 'alert-info'
+                }`}
+              >
+                <p className="fw-semibold mb-1">{guidance.instruction}</p>
+                <p className="small mb-0">{guidance.note}</p>
+              </div>
+            )}
+
+            {pathNote && <p className="small text-secondary mt-2 mb-0">{pathNote}</p>}
+          </div>
+
+          <div className="vg-card p-3 mt-3">
+            <h2 className="h6 text-uppercase text-secondary">Voice commands</h2>
+            <ul className="small mb-0 ps-3">
+              {COMMAND_HELP.map((command) => (
+                <li key={command}>{command}</li>
+              ))}
+            </ul>
+            <p className="small text-secondary mt-2 mb-0">
+              Voice commands need Chrome on Android, or Chrome on a computer.
+              The microphone needs https or localhost.
+            </p>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

@@ -1,5 +1,6 @@
 import type {
   Environment,
+  FrameResult,
   Guidance,
   Health,
   ImageDetail,
@@ -74,6 +75,21 @@ export const api = {
       headingOffsetDeg: number;
       detections: LocalDetection[];
     }>('/vision/detect', { method: 'POST', body });
+  },
+
+  /** One picture for object directions and, when asked, the scene summary. */
+  analyzeFrame: (
+    file: Blob,
+    headingOffsetDeg = 0,
+    options: { describe?: boolean; search?: boolean; prompt?: string } = {},
+  ) => {
+    const body = new FormData();
+    body.append('image', file, 'scene.jpg');
+    body.append('headingOffsetDeg', String(headingOffsetDeg));
+    body.append('describe', options.describe ? 'true' : 'false');
+    body.append('search', options.search ? 'true' : 'false');
+    if (options.prompt) body.append('prompt', options.prompt);
+    return request<FrameResult>('/vision/frame', { method: 'POST', body });
   },
 
   describeScene: (file: Blob, prompt = '') => {

@@ -63,6 +63,26 @@ Docker services stay up after the script. Stop them with
 | Web types | `cd web && npm run typecheck` | Passed |
 | Web build | `cd web && npm run build` | **Blocked**: the Windows Application Control policy blocks Rollup's native file. Run it in GitHub Actions. |
 
+## Guide mode
+
+Guide mode needs a real camera and a secure page. It was not run here.
+
+To test it:
+
+1. Follow "Guide mode on a phone" in [setup](setup.md).
+2. Open the guide page and tap **Start guide**. Allow the camera.
+3. The preview must show the back camera. After a few seconds the Obstacles box
+   lists objects with a clock hour.
+4. Point the camera at a chair or a person nearby. The phone must speak the
+   nearest close object once, not at every picture.
+5. Tap **Describe scene**. With no provider the page must show that the summary
+   is off. With a provider it must show and speak the summary.
+6. Allow location, walk a few steps, then tap **Save path**. Check that the path
+   appears under Saved routes.
+7. Choose the path and tap **Guide me back**. Check the spoken instruction.
+8. Tap **Voice commands**, allow the microphone, and say "describe". Say
+   "faster" and check that the picture timing changes.
+
 ## What was not checked
 
 * **No live database.** Docker and PostgreSQL are not installed on the
@@ -78,7 +98,8 @@ Docker services stay up after the script. Stop them with
   maths helpers were run.
 * **No browser test.** The pages were not opened. Camera, speech and location
   were not tried.
-* **No phone test.**
+* **No phone test.** Camera, microphone, compass and location were not tried on
+  a phone. The installable manifest and the icons were made but not installed.
 
 ## How to test by hand
 

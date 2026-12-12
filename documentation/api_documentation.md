@@ -78,6 +78,46 @@ when the phone is not held straight in front of the body. A bad value gives 400
 | 503 | `LOCAL_MODEL_UNAVAILABLE` | The model is loading or failed |
 | 503 | `LOCAL_VISION_OFF` | `LOCAL_VISION=off` on the server |
 
+## POST /vision/frame
+
+The call that guide mode uses for each automatic picture. It returns Brain 1
+always and Brain 3 when asked, from one upload.
+
+* Body: `image` (JPEG or PNG file), field name `image`.
+* Optional fields: `headingOffsetDeg` (number, -180 to 180), `describe`
+  (`true` to add the scene summary), `search` (`true` to also search the web),
+  `prompt` (text for the summary).
+
+```json
+{
+  "model": "coco-ssd",
+  "headingOffsetDeg": 0,
+  "detections": [
+    { "label": "chair", "score": 0.71, "box": { "x": 210, "y": 240, "width": 140, "height": 210 },
+      "clock": 1, "direction": "front-right", "proximity": "close",
+      "phrase": "chair at 1 O'clock, close." }
+  ],
+  "scene": null,
+  "sceneError": null
+}
+```
+
+With `describe=true` and a provider set, `scene` holds the same fields as
+`POST /vision/describe` (`description`, `context`, `search`, `searchError`).
+
+* The image is not stored, so no database row is made for each frame.
+* With no provider, `scene` is null and `sceneError` says the summary is off.
+  The detections are still returned.
+* Web search runs only when `search=true`, because each search costs money.
+
+| Status | Code | Meaning |
+| --- | --- | --- |
+| 400 | `IMAGE_REQUIRED` | No image in the request |
+| 400 | `BAD_OFFSET` | `headingOffsetDeg` is not a number from -180 to 180 |
+| 413 | `LIMIT_FILE_SIZE` | Image is larger than `MAX_UPLOAD_MB` |
+| 415 | `UNSUPPORTED_MEDIA` | File is not an image |
+| 503 | `LOCAL_MODEL_UNAVAILABLE` | The model is loading or failed |
+
 ## POST /vision/describe
 
 Ask for a scene description.
