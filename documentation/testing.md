@@ -94,14 +94,23 @@ To test it:
 4. The preview must show the back camera. After a few seconds the Obstacles box
    lists objects with a clock hour.
 5. Point the camera at a chair or a person nearby. The phone must speak the
-   nearest close object once, not at every picture.
+   nearest close object once, not at every picture. An object on the left must
+   play one low tone first, and an object on the right two high tones.
 6. Tap **Describe scene**. With no provider the page must show that the summary
    is off. With a provider it must show and speak the summary.
 7. Allow location, walk a few steps, then tap **Save path**. Check that the path
    appears under Saved routes.
 8. Choose the path and tap **Guide me back**. Check the spoken instruction.
-9. Tap **Voice commands**, allow the microphone, and say "describe". Say
-   "faster" and check that the picture timing changes.
+9. Ask for a scene summary, then step near an object during the speech. The
+   summary must stop, the warning must speak, and the summary must speak again
+   from the start after it.
+10. Tap **Voice commands**, allow the microphone, and say "describe". Say
+    "faster" and check that the picture timing changes.
+
+The speech queue was checked with a temporary script and a fake speaker: two
+answers stay in order, a danger jumps the queue, the interrupted answer speaks
+again, the newest danger replaces an older waiting one, and clear stops the
+speech. The beeps were not heard on a phone; the audio needs a real device.
 
 The local HTTPS server was checked on the development computer:
 

@@ -57,3 +57,89 @@ export function speak(text: string, options: { interrupt?: boolean } = {}): bool
 export function stopSpeaking(): void {
   window.speechSynthesis?.cancel();
 }
+
+export type SpeechPriority = 'danger' | 'answer';
+
+type QueueItem = { text: string; priority: SpeechPriority };
+
+/**
+ * A small speech queue for guide mode. Danger warnings speak before answers.
+ * A danger warning stops a running answer, and that answer speaks again after
+ * the warning, so the user hears the end of the summary.
+ */
+export class SpeechQueue {
+  private dangers: QueueItem[] = [];
+  private answers: QueueItem[] = [];
+  private current: { item: QueueItem; token: number } | null = null;
+  private token = 0;
+
+  /** Add a sentence. Returns false when the browser cannot speak. */
+  say(text: string, priority: SpeechPriority = 'answer'): boolean {
+    const trimmed = text.trim();
+    if (!trimmed || !canSpeak()) return false;
+
+    const item: QueueItem = { text: trimmed, priority };
+
+    if (priority === 'danger') {
+      // The newest danger matters most, so drop older waiting warnings.
+      this.dangers = [item];
+      this.interruptCurrent();
+      this.drain();
+      return true;
+    }
+
+    this.answers.push(item);
+    this.drain();
+    return true;
+  }
+
+  /** Stop the current sentence and empty the queue. */
+  clear(): void {
+    this.dangers = [];
+    this.answers = [];
+    this.cancelCurrent();
+  }
+
+  /** Drop waiting answers, but let a running sentence finish. */
+  dropAnswers(): void {
+    this.answers = [];
+  }
+
+  private interruptCurrent(): void {
+    if (!this.current) return;
+    if (this.current.item.priority === 'answer') {
+      // Keep the answer at the front, so it speaks after the danger.
+      this.answers.unshift(this.current.item);
+    }
+    this.cancelCurrent();
+  }
+
+  private cancelCurrent(): void {
+    if (!this.current) return;
+    // The new token makes the old onend and onerror events do nothing.
+    this.token += 1;
+    this.current = null;
+    window.speechSynthesis.cancel();
+  }
+
+  private drain(): void {
+    if (this.current || !canSpeak()) return;
+
+    const item = this.dangers.shift() ?? this.answers.shift();
+    if (!item) return;
+
+    const token = (this.token += 1);
+    this.current = { item, token };
+
+    const utterance = new SpeechSynthesisUtterance(item.text);
+    utterance.onend = () => this.finish(token);
+    utterance.onerror = () => this.finish(token);
+    window.speechSynthesis.speak(utterance);
+  }
+
+  private finish(token: number): void {
+    if (this.current?.token !== token) return;
+    this.current = null;
+    this.drain();
+  }
+}

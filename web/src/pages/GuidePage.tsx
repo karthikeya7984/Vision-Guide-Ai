@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, ApiError } from '../api';
-import { createRecognition, speak, stopSpeaking } from '../speech';
+import { beep, sideForClock, unlockAudio } from '../beeps';
+import { createRecognition, SpeechQueue } from '../speech';
 import type {
   Environment,
   Guidance,
@@ -76,10 +77,17 @@ export function GuidePage() {
   const [guiding, setGuiding] = useState(false);
   const [pathNote, setPathNote] = useState<string | null>(null);
 
-  const say = useCallback((text: string) => {
-    setLastSpoken(text);
-    if (!speak(text)) setSpeechUnavailable(true);
-  }, []);
+  // Danger warnings speak before answers. A warning that arrives during a
+  // summary stops the summary, and the summary speaks again after the warning.
+  const [speech] = useState(() => new SpeechQueue());
+
+  const say = useCallback(
+    (text: string, priority: 'danger' | 'answer' = 'answer') => {
+      if (priority === 'answer') setLastSpoken(text);
+      if (!speech.say(text, priority)) setSpeechUnavailable(true);
+    },
+    [speech],
+  );
 
   const loadMemory = useCallback(async () => {
     try {
@@ -157,8 +165,8 @@ export function GuidePage() {
     stopGuidance();
     streamRef.current?.getTracks().forEach((track) => track.stop());
     streamRef.current = null;
-    stopSpeaking();
-  }, [stopGuidance, stopTrack]);
+    speech.clear();
+  }, [speech, stopGuidance, stopTrack]);
 
   useEffect(() => {
     return () => {
@@ -169,9 +177,9 @@ export function GuidePage() {
       if (guideTimerRef.current !== null) window.clearInterval(guideTimerRef.current);
       streamRef.current?.getTracks().forEach((track) => track.stop());
       recognitionRef.current?.abort();
-      stopSpeaking();
+      speech.clear();
     };
-  }, []);
+  }, [speech]);
 
   /* ---------- brain 1 and 3: one photo, one request ---------- */
 
@@ -216,7 +224,10 @@ export function GuidePage() {
         const repeat = lastObstacleRef.current;
         if (text !== repeat.text || now - repeat.at > 8000) {
           lastObstacleRef.current = { text, at: now };
-          say(text);
+          // A beep gives the side before the words start.
+          const side = sideForClock(closeOnes[0].clock);
+          if (side) beep(side);
+          say(text, 'danger');
         }
       }
 
@@ -255,6 +266,9 @@ export function GuidePage() {
     setCameraError(null);
     setFrameError(null);
     setStarting(true);
+    // The click lets the browser play beeps later.
+    unlockAudio();
+    speech.dropAnswers();
 
     if (!navigator.mediaDevices?.getUserMedia) {
       setCameraError('This browser has no camera access. Open the app with https or on localhost.');
@@ -534,7 +548,7 @@ export function GuidePage() {
     }
     recognitionRef.current?.stop();
     recognitionRef.current = null;
-    stopSpeaking();
+    speech.clear();
   }
 
   const nearest = detections?.[0] ?? null;
@@ -611,6 +625,10 @@ export function GuidePage() {
 
             {cameraError && <p className="text-danger small mt-3 mb-0">{cameraError}</p>}
             {voiceError && <p className="text-danger small mt-2 mb-0">{voiceError}</p>}
+            <p className="small text-secondary mt-2 mb-0">
+              Danger warnings speak before answers. Left is one low beep. Right is
+              two high beeps.
+            </p>
             {speechUnavailable && (
               <p className="small text-secondary mt-2 mb-0">
                 This browser cannot speak. Read the text on the screen.

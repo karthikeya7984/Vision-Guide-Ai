@@ -49,7 +49,8 @@ take a picture.
 * **Guide mode.** A phone page with the back camera. It takes a picture every
   2 to 8 seconds by itself and speaks the nearest close objects. It can give an
   automatic scene summary every 5 pictures. It records your path and guides you
-  back on a saved one. Voice commands work while it runs.
+  back on a saved one. Voice commands work while it runs. Danger warnings
+  speak before answers, and a beep tells left from right.
 * **Live assist.** Show the camera feed, take a picture, hear a short scene
   description. You can also choose a photo from the device.
 * **Object detection.** The server loads a local COCO-SSD model at start and
@@ -74,7 +75,8 @@ visionguide_ai/
     src/services/    scene description provider
   web/               React + TypeScript client (Vite)
     src/pages/       Home, Guide mode, Live assist, Saved routes, Images, About
-    src/speech.ts    speech output and speech recognition wrappers
+    src/speech.ts    speech output, speech queue and speech recognition wrappers
+    src/beeps.ts     short left and right tones for danger warnings
   documentation/     architecture, setup, API, testing
   docker-compose.yml local PostgreSQL and MinIO
 ```

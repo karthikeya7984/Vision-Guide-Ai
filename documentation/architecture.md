@@ -28,7 +28,14 @@ Express API (TypeScript)
   `SpeechRecognition` (Chrome on Android). Both stay on the device; the text is
   not sent to this server.
 * `web/src/speech.ts` wraps both with small types, so the pages can check for
-  missing support instead of failing.
+  missing support instead of failing. It also holds `SpeechQueue`, which guide
+  mode uses. A danger warning speaks before answers. When a warning arrives
+  during a summary, the summary stops and speaks again after the warning. The
+  newest warning replaces older waiting warnings, so old news is not read late.
+* `web/src/beeps.ts` plays a short tone before a danger warning: one low tone
+  for the left side and two high tones for the right side. 12 O'clock needs no
+  tone, because the words say "straight ahead". The browser only allows sound
+  after a tap, so the Start guide button unlocks the audio.
 * `web/src/pages/GuidePage.tsx` is the phone page. It chains one timer after
   another, so a slow picture never piles up. Each tick makes one small JPEG
   (longest side 640 px) and posts it to `/vision/frame`. Brain 2 runs beside it:
