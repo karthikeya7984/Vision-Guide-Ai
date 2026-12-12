@@ -4,7 +4,8 @@
 // 1. Starts PostgreSQL and MinIO with docker compose (unless --no-docker).
 // 2. Makes the image bucket.
 // 3. Starts the built server on port 4100.
-// 4. Calls health, create route, add points, get route and image upload.
+// 4. Calls health, create route, add points, get route, image upload and one
+//    picture through /vision/frame (guide mode).
 // 5. Stops the server. Docker services stay up.
 //
 // Run from server/:  npm run test:api
@@ -14,6 +15,8 @@ import 'dotenv/config';
 import { spawn, execFileSync } from 'node:child_process';
 import { setTimeout as sleep } from 'node:timers/promises';
 import net from 'node:net';
+import { readFile } from 'node:fs/promises';
+import { basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CreateBucketCommand, S3Client } from '@aws-sdk/client-s3';
 
@@ -126,6 +129,52 @@ async function createBucket() {
   }
 
   return true;
+}
+
+// The same sample picture as `npm run check:model`: people and a bus.
+const SAMPLE_URL =
+  process.env.SAMPLE_IMAGE_URL ??
+  'https://raw.githubusercontent.com/ultralytics/assets/main/im/bus.jpg';
+
+async function loadSamplePicture() {
+  const localPath = process.env.SAMPLE_IMAGE;
+  if (localPath) {
+    const bytes = await readFile(localPath);
+    return {
+      bytes,
+      type: localPath.toLowerCase().endsWith('.png') ? 'image/png' : 'image/jpeg',
+      name: basename(localPath),
+    };
+  }
+
+  const response = await fetch(SAMPLE_URL);
+  if (!response.ok) {
+    throw new Error(`The sample picture returned ${response.status}.`);
+  }
+  return {
+    bytes: Buffer.from(await response.arrayBuffer()),
+    type: 'image/jpeg',
+    name: 'bus.jpg',
+  };
+}
+
+/** Wait until the local model is ready, failed or off. */
+async function waitForModel(timeoutMs = 120_000) {
+  const deadline = Date.now() + timeoutMs;
+  let state = 'loading';
+  let error = null;
+
+  while (Date.now() < deadline) {
+    const answer = await call('/health').catch(() => null);
+    state = answer?.body?.localDetection ?? state;
+    error = answer?.body?.localDetectionError ?? null;
+    if (state === 'ready' || state === 'failed' || state === 'off') {
+      return { state, error };
+    }
+    await sleep(1000);
+  }
+
+  return { state, error: error ?? 'The model did not finish loading in time.' };
 }
 
 // A 1x1 PNG, so the upload test needs no file on disk.
@@ -244,6 +293,48 @@ async function main() {
       'Route length is a number above 0',
       `${read.body?.distanceMeters} m`,
     );
+
+    // Guide mode: one picture must return object directions (brain 1).
+    const model = await waitForModel();
+    if (model.state !== 'ready') {
+      const reason = model.state === 'off' ? 'LOCAL_VISION=off' : model.error;
+      console.log(`SKIP  POST /vision/frame: the local model is ${model.state}. ${reason ?? ''}`.trim());
+    } else {
+      const sample = await loadSamplePicture();
+      const form = new FormData();
+      form.append('image', new Blob([sample.bytes], { type: sample.type }), sample.name);
+      form.append('headingOffsetDeg', '0');
+
+      const frame = await call('/vision/frame', { method: 'POST', body: form });
+      check(frame.status === 200, 'POST /vision/frame answers', `status ${frame.status}`);
+
+      const found = frame.body?.detections;
+      check(
+        Array.isArray(found) && found.length > 0,
+        'POST /vision/frame finds objects',
+        `${Array.isArray(found) ? found.length : 'no'} object(s) in ${sample.name}`,
+      );
+
+      const first = Array.isArray(found) ? found[0] : null;
+      check(
+        Boolean(
+          first &&
+            typeof first.phrase === 'string' &&
+            first.phrase.length > 0 &&
+            first.clock >= 1 &&
+            first.clock <= 12 &&
+            typeof first.direction === 'string' &&
+            first.direction.length > 0,
+        ),
+        'Frame detection has a clock hour, a direction and a phrase',
+        first ? first.phrase : 'none',
+      );
+
+      check(
+        frame.body?.scene === null && frame.body?.sceneError === null,
+        'Frame skips the cloud scene model unless it is asked',
+      );
+    }
 
     if (storageOn) {
       const form = new FormData();

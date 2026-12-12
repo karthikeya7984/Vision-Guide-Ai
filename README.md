@@ -253,8 +253,11 @@ Set `SAMPLE_IMAGE` to use your own file, or `SAMPLE_IMAGE_URL` for a link.
   picture and prints clock directions.
 * Guidance math: checked in a temporary script (distance 111 m and bearing 0
   degrees for 0.001 degree north; 90 for east; turn left/right signs correct).
-* Not checked: the search call (no Google key), `POST /vision/frame` over HTTP,
-  and the guidance endpoint over HTTP (no database).
+* `/vision/frame` over HTTP: answered 200 with 4 detections (person at 11
+  O'clock, bus at 12, person at 12, person at 1) and `scene: null`. The smoke
+  script now checks this call on every run.
+* Not checked: the search call (no Google key), the full smoke script (no
+  Docker here) and the guidance endpoint over HTTP (no database).
 * Server start without a database gives the clear message "Cannot reach the
   database" and exit code 1.
 * Web: `npm run typecheck` passes. `vite build` could not run on the development

@@ -26,6 +26,15 @@ person at 1 O'clock, close. (61%, front-right)
 The run took 4.3 seconds on the CPU after the first load. The clock hours match
 the people and bus in the picture.
 
+The smoke script uses this picture for its `/vision/frame` check, so the check
+expects at least one detection.
+
+`/vision/frame` was called over HTTP on a temporary server without a database.
+It answered 200 in 3.8 seconds with 4 detections: person at 11 O'clock, bus at
+12, person at 12 and person at 1. `scene` was null, as expected, because the
+request did not ask for a summary. The full script was not run here, because
+Docker is not installed on this computer.
+
 Guidance maths was checked in a temporary script: 0.001 degree north is 111 m
 at bearing 0, east is bearing 90, and the turn signs are correct (right +90,
 left -90).
@@ -49,7 +58,14 @@ The script:
 4. Calls `GET /health`, `POST /routes`, `POST /routes/:id/points` (also one bad
    heading), `GET /routes/:id`, `POST /images`, `GET /images/:id`, opens the
    image link and runs `DELETE /routes/:id`.
-5. Prints one PASS or FAIL line per check and a total. Exit code 1 on failure.
+5. Waits up to 2 minutes for the local model, then posts the sample picture to
+   `POST /vision/frame`. It checks that the answer is 200, that there is at
+   least one detection, that the first detection has a clock hour, a direction
+   and a phrase, and that the cloud scene model is not called without a
+   request. The sample is the same `bus.jpg` as `npm run check:model`. Set
+   `SAMPLE_IMAGE` or `SAMPLE_IMAGE_URL` to use another picture. When
+   `LOCAL_VISION=off` or the model failed, the script prints SKIP for this part.
+6. Prints one PASS or FAIL line per check and a total. Exit code 1 on failure.
 
 Docker services stay up after the script. Stop them with
 `docker compose down`.
