@@ -36,6 +36,12 @@ Express API (TypeScript)
   for the left side and two high tones for the right side. 12 O'clock needs no
   tone, because the words say "straight ahead". The browser only allows sound
   after a tap, so the Start guide button unlocks the audio.
+* `web/src/tracking.ts` keeps the last three pictures by label. An object is
+  reported only when it appears in two of the three. The newest picture gives
+  the clock hour, so the direction is current. A box that grows by 25 percent,
+  or a nearer proximity band, marks the object as moving closer, and the
+  warning adds "Moving closer". The first warning for a new object waits for
+  the second picture.
 * `web/src/pages/GuidePage.tsx` is the phone page. It chains one timer after
   another, so a slow picture never piles up. Each tick makes one small JPEG
   (longest side 640 px) and posts it to `/vision/frame`. Brain 2 runs beside it:

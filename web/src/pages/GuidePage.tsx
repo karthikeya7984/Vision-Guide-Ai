@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, ApiError } from '../api';
 import { beep, sideForClock, unlockAudio } from '../beeps';
 import { createRecognition, SpeechQueue } from '../speech';
+import { FrameHistory } from '../tracking';
+import type { TrackedDetection } from '../tracking';
 import type {
   Environment,
   Guidance,
@@ -54,7 +56,7 @@ export function GuidePage() {
   const [starting, setStarting] = useState(false);
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [frameError, setFrameError] = useState<string | null>(null);
-  const [detections, setDetections] = useState<LocalDetection[] | null>(null);
+  const [detections, setDetections] = useState<TrackedDetection[] | null>(null);
   const [scene, setScene] = useState<SceneResult | null>(null);
   const [sceneNote, setSceneNote] = useState<string | null>(null);
   const [intervalSec, setIntervalSec] = useState(4);
@@ -80,6 +82,10 @@ export function GuidePage() {
   // Danger warnings speak before answers. A warning that arrives during a
   // summary stops the summary, and the summary speaks again after the warning.
   const [speech] = useState(() => new SpeechQueue());
+
+  // One picture flickers. An object is reported only when two of the last
+  // three pictures show it, and a growing box means it is moving closer.
+  const [history] = useState(() => new FrameHistory());
 
   const say = useCallback(
     (text: string, priority: 'danger' | 'answer' = 'answer') => {
@@ -214,12 +220,15 @@ export function GuidePage() {
 
       framesRef.current += 1;
       setFrameCount(framesRef.current);
-      setDetections(result.detections);
+      const tracked = history.push(result.detections);
+      setDetections(tracked);
       setFrameError(null);
 
-      const closeOnes = result.detections.filter(isClose).slice(0, 2);
+      const closeOnes = tracked.filter(isClose).slice(0, 2);
       if (closeOnes.length > 0) {
-        const text = closeOnes.map((item) => item.phrase).join(' ');
+        const text = closeOnes
+          .map((item) => (item.movingCloser ? `${item.phrase} Moving closer.` : item.phrase))
+          .join(' ');
         const now = Date.now();
         const repeat = lastObstacleRef.current;
         if (text !== repeat.text || now - repeat.at > 8000) {
@@ -297,6 +306,7 @@ export function GuidePage() {
     setStarting(false);
     framesRef.current = 0;
     setFrameCount(0);
+    history.reset();
     say('Guide mode is on. The camera takes a picture every few seconds.');
 
     startTrack();
@@ -649,22 +659,31 @@ export function GuidePage() {
             <h2 className="h6 text-uppercase text-secondary">Obstacles</h2>
             {!detections && <p className="text-secondary mb-0">Start the guide to see objects.</p>}
             {detections && detections.length === 0 && (
-              <p className="mb-0">No objects were found in the last picture.</p>
+              <p className="mb-0">
+                No object was seen in 2 of the last 3 pictures.
+              </p>
             )}
             {nearest && (
               <p className="fw-semibold mb-2">
                 Nearest: {nearest.label}, {nearest.direction}, {nearest.clock} O&apos;clock.
+                {nearest.movingCloser ? ' Moving closer.' : ''}
               </p>
             )}
             {detections && detections.length > 0 && (
               <ul className="mb-0 ps-3">
                 {detections.slice(0, 8).map((item, index) => (
                   <li key={`${item.label}-${index}`}>
-                    {item.phrase} ({Math.round(item.score * 100)} percent)
+                    {item.phrase}
+                    {item.movingCloser ? ' Moving closer.' : ''} ({Math.round(item.score * 100)}{' '}
+                    percent)
                   </li>
                 ))}
               </ul>
             )}
+            <p className="small text-secondary mt-2 mb-0">
+              An object is reported only when 2 of the last 3 pictures show it.
+              The newest picture gives the direction.
+            </p>
             {frameError && <p className="text-danger small mt-2 mb-0">{frameError}</p>}
           </div>
 

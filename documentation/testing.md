@@ -96,21 +96,30 @@ To test it:
 5. Point the camera at a chair or a person nearby. The phone must speak the
    nearest close object once, not at every picture. An object on the left must
    play one low tone first, and an object on the right two high tones.
-6. Tap **Describe scene**. With no provider the page must show that the summary
+6. Move the chair or walk toward it. The next warning must add "Moving closer".
+7. Wave the phone so an object appears in only one picture. That object must
+   not be reported.
+8. Tap **Describe scene**. With no provider the page must show that the summary
    is off. With a provider it must show and speak the summary.
-7. Allow location, walk a few steps, then tap **Save path**. Check that the path
+9. Allow location, walk a few steps, then tap **Save path**. Check that the path
    appears under Saved routes.
-8. Choose the path and tap **Guide me back**. Check the spoken instruction.
-9. Ask for a scene summary, then step near an object during the speech. The
-   summary must stop, the warning must speak, and the summary must speak again
-   from the start after it.
-10. Tap **Voice commands**, allow the microphone, and say "describe". Say
+10. Choose the path and tap **Guide me back**. Check the spoken instruction.
+11. Ask for a scene summary, then step near an object during the speech. The
+    summary must stop, the warning must speak, and the summary must speak again
+    from the start after it.
+12. Tap **Voice commands**, allow the microphone, and say "describe". Say
     "faster" and check that the picture timing changes.
 
 The speech queue was checked with a temporary script and a fake speaker: two
 answers stay in order, a danger jumps the queue, the interrupted answer speaks
 again, the newest danger replaces an older waiting one, and clear stops the
 speech. The beeps were not heard on a phone; the audio needs a real device.
+
+The 3-picture rule was checked with a temporary script and made-up detections:
+one picture reports nothing, two pictures report the object, a missing newest
+picture drops it, two of three still report it across a gap, a bigger box and a
+nearer band both say "moving closer", a small change does not, and the newest
+picture gives the clock hour. The rule was not tried with the real camera.
 
 The local HTTPS server was checked on the development computer:
 
