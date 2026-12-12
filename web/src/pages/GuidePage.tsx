@@ -4,6 +4,8 @@ import { beep, sideForClock, unlockAudio } from '../beeps';
 import { createRecognition, SpeechQueue } from '../speech';
 import { FrameHistory } from '../tracking';
 import type { TrackedDetection } from '../tracking';
+import { PhoneVision } from '../phone-vision';
+import type { PhoneVisionStatus } from '../phone-vision';
 import type {
   Environment,
   Guidance,
@@ -86,6 +88,24 @@ export function GuidePage() {
   // One picture flickers. An object is reported only when two of the last
   // three pictures show it, and a growing box means it is moving closer.
   const [history] = useState(() => new FrameHistory());
+
+  // The phone checks the small pictures in a background worker. When the
+  // phone model is loading or has failed, the server does the detection.
+  const phoneRef = useRef<PhoneVision | null>(null);
+  const phoneFailuresRef = useRef(0);
+  const timingRef = useRef<{ source: 'phone' | 'server' | ''; total: number; count: number }>({
+    source: '',
+    total: 0,
+    count: 0,
+  });
+  const [visionStatus, setVisionStatus] = useState<PhoneVisionStatus>('off');
+  const [visionNote, setVisionNote] = useState<string | null>(null);
+  const [timing, setTiming] = useState<{
+    source: 'phone' | 'server';
+    lastMs: number;
+    avgMs: number;
+    count: number;
+  } | null>(null);
 
   const say = useCallback(
     (text: string, priority: 'danger' | 'answer' = 'answer') => {
@@ -171,6 +191,8 @@ export function GuidePage() {
     stopGuidance();
     streamRef.current?.getTracks().forEach((track) => track.stop());
     streamRef.current = null;
+    phoneRef.current?.stop();
+    phoneRef.current = null;
     speech.clear();
   }, [speech, stopGuidance, stopTrack]);
 
@@ -182,6 +204,7 @@ export function GuidePage() {
       if (watchIdRef.current !== null) navigator.geolocation.clearWatch(watchIdRef.current);
       if (guideTimerRef.current !== null) window.clearInterval(guideTimerRef.current);
       streamRef.current?.getTracks().forEach((track) => track.stop());
+      phoneRef.current?.stop();
       recognitionRef.current?.abort();
       speech.clear();
     };
@@ -206,39 +229,133 @@ export function GuidePage() {
     );
   }
 
+  /** A small RGB picture for the phone model: 320 pixels on the long side. */
+  function grabSmallPixels(): { rgb: ArrayBuffer; width: number; height: number } | null {
+    const video = videoRef.current;
+    if (!video || video.videoWidth === 0) return null;
+
+    const scale = Math.min(1, 320 / Math.max(video.videoWidth, video.videoHeight));
+    const width = Math.round(video.videoWidth * scale);
+    const height = Math.round(video.videoHeight * scale);
+
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const context = canvas.getContext('2d', { willReadFrequently: true });
+    if (!context) return null;
+    context.drawImage(video, 0, 0, width, height);
+
+    const rgba = context.getImageData(0, 0, width, height).data;
+    const rgb = new Uint8Array(width * height * 3);
+    for (let source = 0, target = 0; source < rgba.length; source += 4) {
+      rgb[target] = rgba[source];
+      rgb[target + 1] = rgba[source + 1];
+      rgb[target + 2] = rgba[source + 2];
+      target += 3;
+    }
+
+    return { rgb: rgb.buffer, width, height };
+  }
+
+  function recordTiming(source: 'phone' | 'server', ms: number) {
+    const sum = timingRef.current;
+    if (sum.source !== source) {
+      sum.source = source;
+      sum.total = 0;
+      sum.count = 0;
+    }
+    sum.total += ms;
+    sum.count += 1;
+    setTiming({
+      source,
+      lastMs: Math.round(ms),
+      avgMs: Math.round(sum.total / sum.count),
+      count: sum.count,
+    });
+  }
+
+  /** The 3-picture rule, the beeps and the warning all live here. */
+  function applyDetections(found: LocalDetection[]) {
+    framesRef.current += 1;
+    setFrameCount(framesRef.current);
+    const tracked = history.push(found);
+    setDetections(tracked);
+    setFrameError(null);
+
+    const closeOnes = tracked.filter(isClose).slice(0, 2);
+    if (closeOnes.length === 0) return;
+
+    const text = closeOnes
+      .map((item) => (item.movingCloser ? `${item.phrase} Moving closer.` : item.phrase))
+      .join(' ');
+    const now = Date.now();
+    const repeat = lastObstacleRef.current;
+    if (text === repeat.text && now - repeat.at <= 8000) return;
+
+    lastObstacleRef.current = { text, at: now };
+    // A beep gives the side before the words start.
+    const side = sideForClock(closeOnes[0].clock);
+    if (side) beep(side);
+    say(text, 'danger');
+  }
+
+  /** Brain 3 needs the server, so only summaries upload a picture. */
+  async function addSummary(offset: number) {
+    const blob = await grabImage();
+    if (!blob) return;
+
+    try {
+      const result = await api.analyzeFrame(blob, offset, { describe: true, detect: false });
+      if (result.scene) {
+        setScene(result.scene);
+        setSceneNote(result.scene.searchError ?? null);
+        say(result.scene.context ?? result.scene.description);
+      }
+      if (result.sceneError) setSceneNote(result.sceneError);
+    } catch (caught) {
+      setSceneNote(caught instanceof ApiError ? caught.message : 'The summary failed.');
+    }
+  }
+
   async function runFrame(options: { description?: boolean } = {}) {
     if (busyRef.current) return;
     busyRef.current = true;
+    const wantsDescription = options.description === true;
+
     try {
+      const offset = Number(window.localStorage.getItem('vg.headingOffset') ?? '0') || 0;
+      const phone = phoneRef.current;
+
+      if (phone?.ready) {
+        const pixels = grabSmallPixels();
+        if (!pixels) return;
+
+        try {
+          const started = performance.now();
+          const local = await phone.detect(pixels.rgb, pixels.width, pixels.height, offset);
+          recordTiming('phone', performance.now() - started);
+          applyDetections(local.detections);
+          if (wantsDescription) await addSummary(offset);
+          return;
+        } catch (error) {
+          phoneFailuresRef.current += 1;
+          setVisionNote(
+            error instanceof Error ? error.message : 'The phone detection failed.',
+          );
+          if (phoneFailuresRef.current >= 2) {
+            phone.stop();
+            setVisionNote('Phone detection failed twice. The server checks the pictures now.');
+          }
+        }
+      }
+
       const blob = await grabImage();
       if (!blob) return;
 
-      const offset = Number(window.localStorage.getItem('vg.headingOffset') ?? '0') || 0;
-      const result = await api.analyzeFrame(blob, offset, {
-        describe: options.description === true,
-      });
-
-      framesRef.current += 1;
-      setFrameCount(framesRef.current);
-      const tracked = history.push(result.detections);
-      setDetections(tracked);
-      setFrameError(null);
-
-      const closeOnes = tracked.filter(isClose).slice(0, 2);
-      if (closeOnes.length > 0) {
-        const text = closeOnes
-          .map((item) => (item.movingCloser ? `${item.phrase} Moving closer.` : item.phrase))
-          .join(' ');
-        const now = Date.now();
-        const repeat = lastObstacleRef.current;
-        if (text !== repeat.text || now - repeat.at > 8000) {
-          lastObstacleRef.current = { text, at: now };
-          // A beep gives the side before the words start.
-          const side = sideForClock(closeOnes[0].clock);
-          if (side) beep(side);
-          say(text, 'danger');
-        }
-      }
+      const started = performance.now();
+      const result = await api.analyzeFrame(blob, offset, { describe: wantsDescription });
+      recordTiming('server', performance.now() - started);
+      applyDetections(result.detections);
 
       if (result.scene) {
         setScene(result.scene);
@@ -278,6 +395,15 @@ export function GuidePage() {
     // The click lets the browser play beeps later.
     unlockAudio();
     speech.dropAnswers();
+
+    phoneFailuresRef.current = 0;
+    if (!phoneRef.current) {
+      phoneRef.current = new PhoneVision((status, detail) => {
+        setVisionStatus(status);
+        setVisionNote(detail);
+      });
+    }
+    phoneRef.current.start();
 
     if (!navigator.mediaDevices?.getUserMedia) {
       setCameraError('This browser has no camera access. Open the app with https or on localhost.');
@@ -706,6 +832,32 @@ export function GuidePage() {
 
         <div className="col-lg-5">
           <div className="vg-card p-3">
+            <h2 className="h6 text-uppercase text-secondary">Detection</h2>
+            <p className="small mb-1">
+              Phone model:{' '}
+              <span
+                className={`badge ${
+                  visionStatus === 'ready'
+                    ? 'text-bg-success'
+                    : visionStatus === 'failed'
+                      ? 'text-bg-warning'
+                      : 'text-bg-secondary'
+                }`}
+              >
+                {visionStatus}
+              </span>
+            </p>
+            {timing && (
+              <p className="small mb-1">
+                Last {timing.lastMs} ms, average {timing.avgMs} ms over {timing.count}{' '}
+                picture(s) on the {timing.source === 'phone' ? 'phone' : 'server'}.
+              </p>
+            )}
+            <p className="small text-secondary mb-3">
+              {visionNote ??
+                'The phone checks pictures in a background worker. The server is the fallback. Pictures go to the server only for a scene summary.'}
+            </p>
+
             <h2 className="h6 text-uppercase text-secondary">Picture timing</h2>
             <label className="form-label" htmlFor="guide-interval">
               Take a picture every

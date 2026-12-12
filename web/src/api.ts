@@ -96,13 +96,15 @@ export const api = {
   analyzeFrame: (
     file: Blob,
     headingOffsetDeg = 0,
-    options: { describe?: boolean; search?: boolean; prompt?: string } = {},
+    options: { describe?: boolean; search?: boolean; detect?: boolean; prompt?: string } = {},
   ) => {
     const body = new FormData();
     body.append('image', file, 'scene.jpg');
     body.append('headingOffsetDeg', String(headingOffsetDeg));
     body.append('describe', options.describe ? 'true' : 'false');
     body.append('search', options.search ? 'true' : 'false');
+    // The phone can detect objects itself, so a summary needs no server detection.
+    body.append('detect', options.detect === false ? 'false' : 'true');
     if (options.prompt) body.append('prompt', options.prompt);
     return request<FrameResult>('/vision/frame', { method: 'POST', body });
   },

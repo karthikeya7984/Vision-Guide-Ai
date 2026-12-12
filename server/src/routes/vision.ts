@@ -105,9 +105,12 @@ visionRouter.post(
     }
 
     const headingOffsetDeg = readHeadingOffset(request.body?.headingOffsetDeg);
-    const detections = await detectObjects(file.buffer, file.mimetype, {
-      headingOffsetDeg,
-    });
+    // The phone can run the model itself. Then it asks only for the summary,
+    // so the server skips its own detection and saves the work.
+    const wantsDetection = request.body?.detect !== 'false' && request.body?.detect !== '0';
+    const detections = wantsDetection
+      ? await detectObjects(file.buffer, file.mimetype, { headingOffsetDeg })
+      : [];
 
     const wantsDescription = request.body?.describe === 'true' || request.body?.describe === '1';
     const wantsSearch = request.body?.search === 'true' || request.body?.search === '1';
@@ -133,6 +136,7 @@ visionRouter.post(
     response.json({
       model: 'coco-ssd',
       headingOffsetDeg,
+      detected: wantsDetection,
       detections,
       scene,
       sceneError,

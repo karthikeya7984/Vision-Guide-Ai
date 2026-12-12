@@ -36,6 +36,18 @@ Express API (TypeScript)
   for the left side and two high tones for the right side. 12 O'clock needs no
   tone, because the words say "straight ahead". The browser only allows sound
   after a tap, so the Start guide button unlocks the audio.
+* `web/src/phone-vision.ts` and `web/src/vision-worker.ts` run COCO-SSD in a
+  background worker on the phone. The page sends one small RGB picture
+  (320 pixels on the long side) and the worker answers with detections and the
+  time taken. `web/src/clock.ts` gives the clock hour, the proximity band and
+  the phrase, with the same rules as the server. When the worker cannot load or
+  fails twice, the page falls back to `POST /vision/frame` on the server.
+  `detect=false` on that call makes the server skip its own detection when the
+  phone only needs the scene summary.
+* A worker has no WebGL, so the phone model runs on the CPU. On the development
+  computer this took about 1.7 seconds per picture. The same model on the screen
+  thread with WebGL took about 0.085 seconds. The worker is still faster than
+  the server round trip (about 3.8 seconds) and sends no picture.
 * `web/src/tracking.ts` keeps the last three pictures by label. An object is
   reported only when it appears in two of the three. The newest picture gives
   the clock hour, so the direction is current. A box that grows by 25 percent,

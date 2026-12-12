@@ -90,6 +90,9 @@ To test it:
 2. Open the `https` Network address on the phone and accept the certificate
    warning. The page must load, and `/api/v1/health` style calls must answer
    through the dev proxy.
+3. Start the guide. The Detection box must show `loading`, then `ready`, then a
+   time per picture. Turn off the network and check that detection still
+   works; only the scene summary needs the server.
 3. Open the guide page and tap **Start guide**. Allow the camera.
 4. The preview must show the back camera. After a few seconds the Obstacles box
    lists objects with a clock hour.
@@ -114,6 +117,25 @@ The speech queue was checked with a temporary script and a fake speaker: two
 answers stay in order, a danger jumps the queue, the interrupted answer speaks
 again, the newest danger replaces an older waiting one, and clear stops the
 speech. The beeps were not heard on a phone; the audio needs a real device.
+
+## Phone detection speed
+
+Measured in Chromium on the development computer, with the same model
+(`lite_mobilenet_v2`) and the sample `bus.jpg` at 240 by 320 pixels:
+
+| Path | Load | Per picture |
+| --- | --- | --- |
+| Background worker (CPU) | 2.4 to 3.7 s | 1,729 ms average, 6 pictures |
+| Screen thread with WebGL | same model | 85 ms average, 6 pictures (34 to 64 ms after the first) |
+| Server `/vision/frame` | model loaded at server start | 3,755 ms round trip |
+
+The worker has no WebGL, so it uses the CPU. It is about 2 seconds faster than
+the server and sends no picture, but WebGL on the screen thread is about 20
+times faster than the worker. Both runs found the same 4 objects.
+
+Not measured: a real phone. Phone speed depends on the processor and the
+browser. The page shows its own measurement in the Detection box, so read the
+numbers there on the phone.
 
 The 3-picture rule was checked with a temporary script and made-up detections:
 one picture reports nothing, two pictures report the object, a missing newest

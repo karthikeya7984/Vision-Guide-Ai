@@ -86,7 +86,8 @@ always and Brain 3 when asked, from one upload.
 * Body: `image` (JPEG or PNG file), field name `image`.
 * Optional fields: `headingOffsetDeg` (number, -180 to 180), `describe`
   (`true` to add the scene summary), `search` (`true` to also search the web),
-  `prompt` (text for the summary).
+  `detect` (`false` to skip the server detection), `prompt` (text for the
+  summary).
 
 ```json
 {
@@ -109,6 +110,9 @@ With `describe=true` and a provider set, `scene` holds the same fields as
 * With no provider, `scene` is null and `sceneError` says the summary is off.
   The detections are still returned.
 * Web search runs only when `search=true`, because each search costs money.
+* Guide mode detects objects in the phone. It sends `detect=false` when it
+  only needs the summary, so the server skips its own detection. The answer
+  then has `detected: false` and an empty `detections` list.
 
 | Status | Code | Meaning |
 | --- | --- | --- |

@@ -21,7 +21,7 @@ hand, ask for a description, and keep routes on a server.
 | Phone access | Local `https` dev server (self-signed certificate) with an `/api` proxy |
 | Data | PostgreSQL |
 | Images | S3-compatible object storage (AWS S3, MinIO, Cloudflare R2) |
-| Local AI model | COCO-SSD object detection (TensorFlow.js), loads at server start |
+| Local AI model | COCO-SSD object detection (TensorFlow.js): on the phone in a background worker, and on the server as the fallback |
 | Voice | Browser speech synthesis and speech recognition (Chrome on Android), on the device |
 
 TypeScript is used for both apps. It compiles to JavaScript, so no separate
@@ -55,9 +55,10 @@ take a picture.
   it moves closer.
 * **Live assist.** Show the camera feed, take a picture, hear a short scene
   description. You can also choose a photo from the device.
-* **Object detection.** The server loads a local COCO-SSD model at start and
-  finds 80 object classes in a picture. It needs no cloud provider, so it works
-  while the scene provider is off. Results are spoken by the page.
+* **Object detection.** Guide mode loads COCO-SSD in the phone browser and
+  checks small pictures in a background worker. It needs no cloud provider and
+  sends no picture. The server loads the same model at start and takes over when
+  the phone model cannot run. Results are spoken by the page.
 * **Saved routes.** Record a path with the browser location, save the points to
   PostgreSQL, list them, view the start point and the estimated length, and
   delete them.
@@ -251,6 +252,9 @@ Set `SAMPLE_IMAGE` to use your own file, or `SAMPLE_IMAGE_URL` for a link.
 * Guide mode: the page, the voice commands and the app manifest are written and
   type-checked. They were not run on a phone: no camera, microphone, location or
   compass test was done here.
+* Phone detection: measured in Chromium on this computer. The worker took
+  1,729 ms per picture (CPU, 6 pictures) and loaded in 2.4 s. The same model on
+  the screen thread with WebGL took 85 ms. No phone was measured.
 * Local HTTPS: `https://127.0.0.1:5173/guide` answered, and the `/api` proxy
   answered a test server on port 4000. The network link on a phone was not
   checked.
