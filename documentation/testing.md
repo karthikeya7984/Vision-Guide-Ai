@@ -69,19 +69,35 @@ Guide mode needs a real camera and a secure page. It was not run here.
 
 To test it:
 
-1. Follow "Guide mode on a phone" in [setup](setup.md).
-2. Open the guide page and tap **Start guide**. Allow the camera.
-3. The preview must show the back camera. After a few seconds the Obstacles box
+1. Follow "Guide mode on a phone" in [setup](setup.md). Start the web app with
+   `npm run dev:phone`.
+2. Open the `https` Network address on the phone and accept the certificate
+   warning. The page must load, and `/api/v1/health` style calls must answer
+   through the dev proxy.
+3. Open the guide page and tap **Start guide**. Allow the camera.
+4. The preview must show the back camera. After a few seconds the Obstacles box
    lists objects with a clock hour.
-4. Point the camera at a chair or a person nearby. The phone must speak the
+5. Point the camera at a chair or a person nearby. The phone must speak the
    nearest close object once, not at every picture.
-5. Tap **Describe scene**. With no provider the page must show that the summary
+6. Tap **Describe scene**. With no provider the page must show that the summary
    is off. With a provider it must show and speak the summary.
-6. Allow location, walk a few steps, then tap **Save path**. Check that the path
+7. Allow location, walk a few steps, then tap **Save path**. Check that the path
    appears under Saved routes.
-7. Choose the path and tap **Guide me back**. Check the spoken instruction.
-8. Tap **Voice commands**, allow the microphone, and say "describe". Say
+8. Choose the path and tap **Guide me back**. Check the spoken instruction.
+9. Tap **Voice commands**, allow the microphone, and say "describe". Say
    "faster" and check that the picture timing changes.
+
+The local HTTPS server was checked on the development computer:
+
+* `npm run dev` made a certificate in `node_modules/.vite/basic-ssl` and served
+the app on `https://127.0.0.1:5173`. `/guide` answered 200.
+* A test server on `127.0.0.1:4000` answered through the dev proxy at
+  `https://127.0.0.1:5173/api/v1/health` with the expected JSON.
+* `npm run dev:phone` printed a `Network` address.
+
+Not checked: a phone was not tried, and this computer did not accept a
+connection to its own network address. Allow Node.js in the Windows firewall,
+then check the `https` Network link on the phone.
 
 ## What was not checked
 

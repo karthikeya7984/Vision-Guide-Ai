@@ -18,6 +18,7 @@ hand, ask for a description, and keep routes on a server.
 | --- | --- |
 | Frontend | React, TypeScript, Tailwind CSS, Bootstrap |
 | Backend | Express.js on Node.js, TypeScript |
+| Phone access | Local `https` dev server (self-signed certificate) with an `/api` proxy |
 | Data | PostgreSQL |
 | Images | S3-compatible object storage (AWS S3, MinIO, Cloudflare R2) |
 | Local AI model | COCO-SSD object detection (TensorFlow.js), loads at server start |
@@ -124,20 +125,35 @@ Open http://127.0.0.1:5173.
 ### 4. Use guide mode on a phone
 
 The camera, the microphone and location need a secure page. A plain `http`
-address on the local network is not secure, so the phone blocks them.
+address on the local network is not secure, so the phone blocks them. The dev
+server makes its own `https` page, so no tunnel is needed.
 
-1. Start the web app on all network cards: `npm run dev -- --host 0.0.0.0`.
-2. Give the phone a secure link to the page. Two easy ways:
-   * Use a tunnel, for example `cloudflared tunnel --url http://127.0.0.1:5173`
-     or `ngrok http 5173`, and open the `https` link on the phone.
-   * Or serve the built app from an `https` host.
-3. Set `VITE_API_URL` in `web/.env.local` to the API address the phone can
-   reach, for example the tunnel link plus `/api/v1`.
-4. Open the page on the phone, then use the browser menu and tap **Add to home
+1. Keep the API running on `127.0.0.1:4000` (step 2).
+2. Start the web app for the local network:
+
+```bash
+cd visionguide_ai/web
+npm run dev:phone
+```
+
+3. Note the `Network` address in the output, for example
+   `https://192.168.1.20:5173`.
+4. Open that `https` address on the phone. The certificate is self-signed, so
+   the browser warns. Tap **Advanced**, then **Proceed**.
+5. Open the guide page, then use the browser menu and tap **Add to home
    screen**. The app then opens in full screen.
 
+Keep `VITE_API_URL` empty in `web/.env.local`. The page then calls `/api/v1` on
+its own https address. The dev server sends those calls to the API on this
+computer, so there is no mixed content and no CORS problem.
+
+If the phone refuses the self-signed certificate, use a tunnel instead:
+`cloudflared tunnel --url http://127.0.0.1:5173` or `ngrok http 5173`, and open
+the `https` link it prints.
+
 Guide mode needs Chrome on Android for voice commands. On a computer, open
-http://127.0.0.1:5173/guide in Chrome to try it with the built-in camera.
+https://127.0.0.1:5173/guide in Chrome, accept the warning, and try it with the
+built-in camera.
 
 ### Build for production
 
@@ -230,6 +246,9 @@ Set `SAMPLE_IMAGE` to use your own file, or `SAMPLE_IMAGE_URL` for a link.
 * Guide mode: the page, the voice commands and the app manifest are written and
   type-checked. They were not run on a phone: no camera, microphone, location or
   compass test was done here.
+* Local HTTPS: `https://127.0.0.1:5173/guide` answered, and the `/api` proxy
+  answered a test server on port 4000. The network link on a phone was not
+  checked.
 * Local model: `npm run check:model` loads COCO-SSD, finds objects in a sample
   picture and prints clock directions.
 * Guidance math: checked in a temporary script (distance 111 m and bearing 0

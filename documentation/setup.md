@@ -54,7 +54,9 @@ Copy `web/.env.example` to `web/.env.local`.
 
 | Variable | Meaning |
 | --- | --- |
-| `VITE_API_URL` | API address, default `http://127.0.0.1:4000/api/v1` |
+| `VITE_API_URL` | API address. Keep it empty on an `https` page; the app then uses `/api/v1` on its own address |
+| `VITE_DEV_API_PROXY` | Shell variable: API address for the dev proxy, default `http://127.0.0.1:4000` |
+| `VITE_DEV_HOST` | Shell variable: dev server bind address, default `127.0.0.1` |
 | `VITE_API_KEY` | Same value as `API_KEY`, when that is set |
 
 ## Database
@@ -88,8 +90,8 @@ put and get objects in the bucket.
 | `npm start` | `server/` | Run the compiled API |
 | `npm run typecheck` | `server/` | Check types only |
 | `npm run check:model` | `server/` | Load the local model and detect objects in a sample picture |
-| `npm run dev` | `web/` | Start Vite on port 5173 |
-| `npm run dev -- --host 0.0.0.0` | `web/` | Same, reachable from the local network |
+| `npm run dev` | `web/` | Start Vite with local HTTPS on port 5173 |
+| `npm run dev:phone` | `web/` | Same, and reachable from the phone on the local network |
 | `npm run build` | `web/` | Type check and make `dist/` |
 | `npm run preview` | `web/` | Serve the built web app |
 | `docker compose up -d` | project root | Start PostgreSQL and MinIO |
@@ -122,21 +124,36 @@ IP address.
 
 ## Guide mode on a phone
 
+The dev server makes its own `https` page with a self-signed certificate. A
+phone on the same network can open it.
+
 1. Start the API: `cd server && npm run dev`.
-2. Start the web app for the local network: `cd web && npm run dev -- --host 0.0.0.0`.
-3. Make a secure link to the web app. Examples:
-   * `cloudflared tunnel --url http://127.0.0.1:5173`
-   * `ngrok http 5173`
-4. Set `VITE_API_URL` in `web/.env.local` to an API address the phone can
-   reach. With a tunnel for the API, use its `https` link plus `/api/v1`.
-   Start the API with `npm run dev` too.
-5. Open the `https` link in Chrome on the phone. Allow the camera, the
-   microphone and location.
+2. Start the web app for the local network:
+
+```bash
+cd web
+npm run dev:phone
+```
+
+3. In the output, find the `Network` address, for example
+   `https://192.168.1.20:5173`.
+4. Open that address in Chrome on the phone. The certificate is self-signed.
+   Tap **Advanced**, then **Proceed**.
+5. Allow the camera, the microphone and location.
 6. Use the browser menu and tap **Add to home screen**, so the app opens in
    full screen and starts on the guide page.
 
+Keep `VITE_API_URL` empty in `web/.env.local` or in the shell. On an `https`
+page the app calls `/api/v1` on its own address, and the dev server forwards it
+to `http://127.0.0.1:4000` (change this with `VITE_DEV_API_PROXY`). A tunnel is
+not needed. If the phone refuses the certificate, use
+`cloudflared tunnel --url http://127.0.0.1:5173` or `ngrok http 5173` instead.
+
 Do not use a plain `http://192.168.x.x` address. The phone blocks the camera and
 the microphone on it.
+
+On Windows, the firewall may ask about Node.js the first time. Allow it on the
+private network, or the phone cannot reach port 5173.
 
 Compass heading for guidance needs the device orientation event. Some browsers
 do not send it; guidance then works from position only.

@@ -36,6 +36,13 @@ Express API (TypeScript)
   when the user starts it.
 * `web/public/manifest.webmanifest` makes the app installable on the phone
   home screen. `/guide` is the start page.
+* `web/vite.config.ts` turns on a local `https` dev server with a self-signed
+  certificate (`@vitejs/plugin-basic-ssl`), so a phone can use the camera and
+  the microphone without a tunnel. It also sends `/api` calls to the API on
+  this computer, so the `https` page never calls a plain `http` link.
+* On an `https` page `web/src/api.ts` uses `/api/v1` on the same origin. A
+  `VITE_API_URL` that points at `localhost` is ignored there, because a phone
+  cannot reach it.
 * Location uses `watchPosition`. The page collects points and sends them in
   groups of 100.
 

@@ -12,9 +12,24 @@ import type {
   SceneResult,
 } from './types';
 
-const baseUrl =
-  (import.meta.env.VITE_API_URL as string | undefined) ??
-  'http://127.0.0.1:4000/api/v1';
+const configuredApiUrl = import.meta.env.VITE_API_URL as string | undefined;
+
+// On an https page, a plain http API link is blocked as mixed content, and a
+// phone cannot reach this computer's 127.0.0.1. Use the same origin then;
+// Vite (dev) and any reverse proxy forward /api to the API.
+function resolveBaseUrl(): string {
+  const sameOrigin = '/api/v1';
+  const localApi = 'http://127.0.0.1:4000/api/v1';
+  const isHttps = window.location.protocol === 'https:';
+
+  if (!configuredApiUrl) return isHttps ? sameOrigin : localApi;
+  if (isHttps && /^https?:\/\/(127\.0\.0\.1|localhost)\b/.test(configuredApiUrl)) {
+    return sameOrigin;
+  }
+  return configuredApiUrl;
+}
+
+const baseUrl = resolveBaseUrl();
 
 const apiKey = import.meta.env.VITE_API_KEY as string | undefined;
 
