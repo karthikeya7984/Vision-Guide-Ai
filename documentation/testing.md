@@ -112,6 +112,15 @@ To test it:
     from the start after it.
 12. Tap **Voice commands**, allow the microphone, and say "describe". Say
     "faster" and check that the picture timing changes.
+13. Tap **Set phone angle**. Allow motion access when asked. The phone must
+    speak step 1 of 2. Tap **Ready**, then hear step 2, and tap **Ready** again.
+    The phone must speak the saved angle, for example "30 degrees to the
+    right". The same value must appear in the Phone angle box and in
+    `localStorage` under `vg.headingOffset`.
+14. Say "set phone angle" with voice commands on. The spoken steps must start
+    again. Say "ready" twice instead of tapping.
+15. On a phone without compass events, the app must say that the compass did
+    not answer and keep the old value.
 
 The speech queue was checked with a temporary script and a fake speaker: two
 answers stay in order, a danger jumps the queue, the interrupted answer speaks
@@ -136,6 +145,11 @@ times faster than the worker. Both runs found the same 4 objects.
 Not measured: a real phone. Phone speed depends on the processor and the
 browser. The page shows its own measurement in the Detection box, so read the
 numbers there on the phone.
+
+The phone angle setup was not tried on a phone: the compass, the iOS motion
+permission and the spoken steps need a real device. The angle arithmetic was
+reviewed by hand: a 30 degree right turn saves +30, and an angle across north
+(for example 350 to 10) gives +20, not -340. The page type-checks.
 
 The 3-picture rule was checked with a temporary script and made-up detections:
 one picture reports nothing, two pictures report the object, a missing newest

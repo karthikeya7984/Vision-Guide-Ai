@@ -25,6 +25,7 @@ const COMMAND_HELP = [
   'where am I',
   'guide me back',
   'save path',
+  'set phone angle',
   'faster or slower',
   'repeat',
   'help',
@@ -32,6 +33,56 @@ const COMMAND_HELP = [
 
 function isClose(detection: LocalDetection): boolean {
   return detection.proximity === 'very_close' || detection.proximity === 'close';
+}
+
+type CompassEvent = DeviceOrientationEvent & { webkitCompassHeading?: number };
+
+/** Compass heading in degrees, or null when the phone does not give one. */
+function headingFrom(event: Event): number | null {
+  const orientation = event as CompassEvent;
+  if (typeof orientation.webkitCompassHeading === 'number') {
+    return orientation.webkitCompassHeading;
+  }
+  if (orientation.absolute && orientation.alpha !== null) {
+    return (360 - orientation.alpha) % 360;
+  }
+  return null;
+}
+
+/** Average of compass headings, which wrap from 359 to 0. */
+function circularMean(headings: number[]): number {
+  let sine = 0;
+  let cosine = 0;
+  for (const heading of headings) {
+    const radians = (heading * Math.PI) / 180;
+    sine += Math.sin(radians);
+    cosine += Math.cos(radians);
+  }
+  const mean = (Math.atan2(sine, cosine) * 180) / Math.PI;
+  return (mean + 360) % 360;
+}
+
+/** Keep a difference between two headings inside -180 to 180. */
+function normaliseOffset(degrees: number): number {
+  return ((((degrees + 180) % 360) + 360) % 360) - 180;
+}
+
+function offsetWords(degrees: number): string {
+  if (Math.abs(degrees) < 5) return 'straight ahead';
+  return `${Math.abs(degrees)} degrees ${degrees > 0 ? 'to the right' : 'to the left'}`;
+}
+
+/** iOS asks for motion access first. Android does not ask. */
+async function allowCompass(): Promise<boolean> {
+  const builder = window.DeviceOrientationEvent as unknown as
+    | { requestPermission?: () => Promise<string> }
+    | undefined;
+  if (!builder?.requestPermission) return true;
+  try {
+    return (await builder.requestPermission()) === 'granted';
+  } catch {
+    return false;
+  }
 }
 
 export function GuidePage() {
@@ -98,6 +149,16 @@ export function GuidePage() {
     total: 0,
     count: 0,
   });
+  // Spoken phone-angle setup. The saved value keeps the same key as before.
+  const calibrateStepRef = useRef<'idle' | 'chest' | 'front'>('idle');
+  const chestHeadingRef = useRef<number | null>(null);
+  const [calibrateStep, setCalibrateStep] = useState<'idle' | 'chest' | 'front'>('idle');
+  const [calibrateNote, setCalibrateNote] = useState<string | null>(null);
+  const [offsetDeg, setOffsetDeg] = useState(() => {
+    const saved = Number(window.localStorage.getItem('vg.headingOffset'));
+    return Number.isFinite(saved) ? saved : 0;
+  });
+
   const [visionStatus, setVisionStatus] = useState<PhoneVisionStatus>('off');
   const [visionNote, setVisionNote] = useState<string | null>(null);
   const [timing, setTiming] = useState<{
@@ -132,19 +193,12 @@ export function GuidePage() {
     void loadMemory();
   }, [loadMemory]);
 
-  /* Compass heading. Brain 2 uses it to say left and right. */
+  /* Compass heading. Brain 2 uses it to say left and right, and the spoken
+     phone angle setup reads it twice. */
   useEffect(() => {
     const onOrientation = (event: Event) => {
-      const orientation = event as DeviceOrientationEvent & {
-        webkitCompassHeading?: number;
-      };
-      if (typeof orientation.webkitCompassHeading === 'number') {
-        headingRef.current = orientation.webkitCompassHeading;
-        return;
-      }
-      if (orientation.absolute && orientation.alpha !== null) {
-        headingRef.current = (360 - orientation.alpha) % 360;
-      }
+      const heading = headingFrom(event);
+      if (heading !== null) headingRef.current = heading;
     };
     window.addEventListener('deviceorientationabsolute', onOrientation);
     window.addEventListener('deviceorientation', onOrientation);
@@ -193,6 +247,8 @@ export function GuidePage() {
     streamRef.current = null;
     phoneRef.current?.stop();
     phoneRef.current = null;
+    calibrateStepRef.current = 'idle';
+    setCalibrateStep('idle');
     speech.clear();
   }, [speech, stopGuidance, stopTrack]);
 
@@ -569,6 +625,23 @@ export function GuidePage() {
       const text = raw.toLowerCase().trim();
       setHeard(raw);
 
+      // While the phone angle setup runs, a short answer moves to the next step.
+      if (calibrateStepRef.current !== 'idle') {
+        if (/(ready|yes|done|next|ok)\b/.test(text)) {
+          void calibrationReady();
+          return;
+        }
+        if (/(cancel|never mind)/.test(text)) {
+          cancelCalibration();
+          return;
+        }
+      }
+
+      if (/(set phone angle|phone angle|calibrate)/.test(text)) {
+        void startCalibration();
+        return;
+      }
+
       if (/\b(stop|stop guide|stop camera)\b/.test(text)) {
         stopEverything();
         say('Guide mode stopped.');
@@ -627,6 +700,98 @@ export function GuidePage() {
     },
     [environmentId, intervalSec, lastSpoken, placeName, routeId, say, stopEverything],
   );
+
+  /* ---------- spoken phone angle setup ---------- */
+
+  function setCalibrate(step: 'idle' | 'chest' | 'front') {
+    calibrateStepRef.current = step;
+    setCalibrateStep(step);
+  }
+
+  /** Wait about a second and average the compass, to cut out hand shake. */
+  function readCompass(): Promise<number | null> {
+    return new Promise((resolve) => {
+      const samples: number[] = [];
+      if (headingRef.current !== null) samples.push(headingRef.current);
+
+      const collect = (event: Event) => {
+        const heading = headingFrom(event);
+        if (heading !== null) samples.push(heading);
+      };
+      window.addEventListener('deviceorientationabsolute', collect);
+      window.addEventListener('deviceorientation', collect);
+
+      window.setTimeout(() => {
+        window.removeEventListener('deviceorientationabsolute', collect);
+        window.removeEventListener('deviceorientation', collect);
+        resolve(samples.length === 0 ? null : circularMean(samples));
+      }, 1200);
+    });
+  }
+
+  async function startCalibration() {
+    setCalibrateNote(null);
+    const allowed = await allowCompass();
+    if (!allowed) {
+      const note = 'The compass is not allowed. Allow motion access, then try again.';
+      setCalibrateNote(note);
+      say(note);
+      return;
+    }
+
+    setCalibrate('chest');
+    say(
+      'Hold the phone flat in front of you, pointing straight ahead. Keep your body still. Then tap Ready.',
+    );
+  }
+
+  async function calibrationReady() {
+    const step = calibrateStepRef.current;
+
+    if (step === 'chest') {
+      const chest = await readCompass();
+      if (chest === null) {
+        setCalibrate('idle');
+        const note = 'The compass did not answer. Move the phone in a figure of eight, then try again.';
+        setCalibrateNote(note);
+        say(note);
+        return;
+      }
+
+      chestHeadingRef.current = chest;
+      setCalibrate('front');
+      say(
+        'Now hold the phone the way you walk with it, pointing where the camera looks. Keep your body still, then tap Ready.',
+      );
+      return;
+    }
+
+    if (step === 'front') {
+      const front = await readCompass();
+      const chest = chestHeadingRef.current;
+
+      if (front === null || chest === null) {
+        setCalibrate('idle');
+        const note = 'The compass did not answer. The phone angle did not change.';
+        setCalibrateNote(note);
+        say(note);
+        return;
+      }
+
+      const offset = Math.round(normaliseOffset(front - chest) / 5) * 5;
+      window.localStorage.setItem('vg.headingOffset', String(offset));
+      setOffsetDeg(offset);
+      setCalibrate('idle');
+      setCalibrateNote(`Saved. Clock directions use ${offsetWords(offset)}.`);
+      say(`The phone angle is saved. ${offsetWords(offset)}.`);
+    }
+  }
+
+  function cancelCalibration() {
+    setCalibrate('idle');
+    setCalibrateNote('The phone angle did not change.');
+    say('The phone angle did not change.');
+  }
 
   const startListening = useCallback(() => {
     const recognition = createRecognition();
@@ -889,29 +1054,49 @@ export function GuidePage() {
               </label>
             </div>
 
-            <label className="form-label mt-3" htmlFor="guide-offset">
-              Phone to body direction (degrees)
-            </label>
-            <input
-              id="guide-offset"
-              className="form-control"
-              type="number"
-              min={-180}
-              max={180}
-              step={5}
-              defaultValue={
-                Number(window.localStorage.getItem('vg.headingOffset') ?? '0') || 0
-              }
-              onChange={(event) => {
-                const value = Number(event.target.value);
-                if (Number.isFinite(value)) {
-                  window.localStorage.setItem('vg.headingOffset', String(value));
-                }
-              }}
-            />
-            <p className="small text-secondary mb-0">
-              0 means the phone faces the same way as your body. Clock
-              directions use this value.
+            <h2 className="h6 text-uppercase text-secondary mt-3">Phone angle</h2>
+            <p className="small mb-1" aria-live="polite">
+              Saved: {offsetWords(offsetDeg)}. Clock directions use this angle.
+            </p>
+
+            {calibrateStep === 'idle' ? (
+              <button
+                className="btn btn-outline-primary"
+                type="button"
+                onClick={() => void startCalibration()}
+              >
+                <i className="bi bi-compass me-1" aria-hidden="true" />
+                Set phone angle
+              </button>
+            ) : (
+              <div className="vg-card p-2">
+                <p className="small mb-2">
+                  {calibrateStep === 'chest'
+                    ? 'Step 1 of 2. Hold the phone flat in front of you, pointing straight ahead. Keep your body still.'
+                    : 'Step 2 of 2. Hold the phone the way you walk with it, pointing where the camera looks.'}
+                </p>
+                <div className="d-flex flex-wrap gap-2">
+                  <button
+                    className="btn btn-primary"
+                    type="button"
+                    onClick={() => void calibrationReady()}
+                  >
+                    Ready
+                  </button>
+                  <button
+                    className="btn btn-outline-secondary"
+                    type="button"
+                    onClick={cancelCalibration}
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            )}
+
+            <p className="small text-secondary mt-2 mb-0" aria-live="polite">
+              {calibrateNote ??
+                'You can say set phone angle. The app reads the compass twice and saves the difference. No number is needed.'}
             </p>
 
             <button

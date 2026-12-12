@@ -32,6 +32,13 @@ Express API (TypeScript)
   mode uses. A danger warning speaks before answers. When a warning arrives
   during a summary, the summary stops and speaks again after the warning. The
   newest warning replaces older waiting warnings, so old news is not read late.
+* The guide page sets the phone-to-body angle with the compass, not a number
+  field. Two spoken steps read the heading: phone flat and ahead, then phone
+  held for walking. The difference, rounded to 5 degrees, is saved as
+  `vg.headingOffset`, the same key as before. Each reading averages about one
+  second of heading samples with a circular mean, so hand shake does not spoil
+  it. iOS motion permission is asked on the button tap. Without compass events
+  the app says so and keeps the saved value.
 * `web/src/beeps.ts` plays a short tone before a danger warning: one low tone
   for the left side and two high tones for the right side. 12 O'clock needs no
   tone, because the words say "straight ahead". The browser only allows sound

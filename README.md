@@ -52,7 +52,8 @@ take a picture.
   back on a saved one. Voice commands work while it runs. Danger warnings
   speak before answers, and a beep tells left from right. An object is
   reported only when 2 of the last 3 pictures show it, and the app says when
-  it moves closer.
+  it moves closer. The phone angle is set by a spoken two-step compass check,
+  so no number field is needed.
 * **Live assist.** Show the camera feed, take a picture, hear a short scene
   description. You can also choose a photo from the device.
 * **Object detection.** Guide mode loads COCO-SSD in the phone browser and
@@ -195,8 +196,13 @@ Brain 1 gives each object a clock hour. 12 O'clock is your forward direction.
 
 * The hour comes from the object's place in the picture, the camera view width
   (`LOCAL_VISION_FOV_DEG`, default 62) and a calibration angle.
-* Set the calibration angle on the Live assist page when the phone is turned
-  from your body. The value is kept in the browser.
+* In guide mode, tap **Set phone angle** or say "set phone angle". The app
+  speaks two steps: hold the phone flat and ahead, then hold it the way you
+  walk with it. Tap **Ready** or say "ready" after each step. The app reads the
+  compass twice and saves the difference. The value is kept in the browser as
+  `vg.headingOffset`.
+* The Live assist page still has a number field for a computer test. A blind
+  user should use the guide mode setup, or the value from a previous setup.
 * Distance is a band from the object's size in the picture: very close, close,
   medium or far. It is not a metre measurement.
 
